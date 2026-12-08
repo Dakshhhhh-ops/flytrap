@@ -130,5 +130,5 @@ Rules:
 - Smallest working code; no speculative abstractions.
 - Each non-trivial module gets one small test or an assert-based self-check (`pytest`).
 - No secrets in the repo.
-- Never add "Claude", "AI-generated", "Co-Authored-By" or any credit lines anywhere: code, comments, docs or commits.
+- No tool or co-author credit lines anywhere: code, comments, docs or commits.
 - Do NOT run git commands. The orchestrator does all git.
