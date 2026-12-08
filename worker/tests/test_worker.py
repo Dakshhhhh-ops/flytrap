@@ -1,0 +1,111 @@
+import json
+import subprocess
+from types import SimpleNamespace
+
+import cv2
+import httpx
+import numpy as np
+import pytest
+
+from worker import run
+
+FPS, W, H, DUR, ONSET = 10, 160, 120, 30, 15.0
+PERSON = (40, 30, 80, 90)  # x1, y1, x2, y2 of the synthetic "person"
+
+
+def checker(h, w):
+    y, x = np.mgrid[0:h, 0:w]
+    return (((x // 2 + y // 2) % 2) * 255).astype(np.uint8)
+
+
+@pytest.fixture(scope="module")
+def video(tmp_path_factory):
+    path = str(tmp_path_factory.mktemp("v") / "synth.mp4")
+    vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+    for _ in range(DUR * FPS):
+        f = np.full((H, W, 3), 90, np.uint8)
+        x1, y1, x2, y2 = PERSON
+        f[y1:y2, x1:x2] = checker(y2 - y1, x2 - x1)[..., None]  # sharp texture = high variance
+        vw.write(f)
+    vw.release()
+    return path
+
+
+class StubPredictor:
+    name = "stub-v0"
+
+    def predict(self, video_path):
+        return [{"onset_sec": ONSET, "confidence": 0.9, "bbox": [100, 80, 30, 20], "dump_type": "static"}]
+
+
+def stub_detect(frame):
+    return [PERSON]
+
+
+def person_var(img):
+    x1, y1, x2, y2 = PERSON
+    return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)[y1:y2, x1:x2].var()
+
+
+def test_file_pipeline_posts_blurred_h264(video, tmp_path):
+    seen = {}
+
+    def handler(req):
+        seen["path"] = req.url.path
+        seen["body"] = req.read()
+        seen["ctype"] = req.headers["content-type"]
+        return httpx.Response(200, json={"id": "evt-1"})
+
+    args = SimpleNamespace(camera="cam-01", source=video, api="http://api.test")
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    meta = run.process_file(args, StubPredictor(), stub_detect, client)
+
+    assert seen["path"] == "/api/events" and seen["ctype"].startswith("multipart/form-data")
+    assert meta["camera_id"] == "cam-01" and meta["source"] == "file" and meta["model"] == "stub-v0"
+    assert meta["onset_sec"] == ONSET and meta["dump_type"] == "static" and meta["bbox"] == [100, 80, 30, 20]
+    assert meta["size_estimate"] == "medium" and meta["onset_ts"].endswith("Z")
+    assert set(meta) == {"camera_id", "onset_ts", "onset_sec", "dump_type", "confidence", "bbox",
+                         "size_estimate", "source", "model"}
+    for name in (b'name="meta"', b'name="clip"', b'name="still"'):
+        assert name in seen["body"]
+
+    # pull the clip and still out of the multipart body
+    boundary = seen["ctype"].split("boundary=")[1].encode()
+    parts = {p.split(b'name="')[1].split(b'"')[0]: p.split(b"\r\n\r\n", 1)[1].rstrip(b"\r\n-")
+             for p in seen["body"].split(b"--" + boundary) if b'name="' in p}
+    assert json.loads(parts[b"meta"]) == meta
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(parts[b"clip"])
+
+    probe = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name:format=duration",
+         "-of", "json", str(clip)], capture_output=True, check=True).stdout)
+    assert probe["streams"][0]["codec_name"] == "h264"
+    assert abs(float(probe["format"]["duration"]) - 20.0) < 0.5
+
+    raw = cv2.VideoCapture(video).read()[1]
+    out = cv2.VideoCapture(str(clip)).read()[1]
+    still = cv2.imdecode(np.frombuffer(parts[b"still"], np.uint8), cv2.IMREAD_COLOR)
+    assert person_var(raw) > 5000
+    assert person_var(out) < 0.05 * person_var(raw)
+    assert person_var(still) < 0.05 * person_var(raw)
+
+
+def test_failed_post_goes_to_outbox_and_flushes(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "OUTBOX", tmp_path / "outbox")
+    monkeypatch.setattr(run.time, "sleep", lambda s: None)
+    calls = []
+    fail = httpx.Client(transport=httpx.MockTransport(lambda r: calls.append(1) or httpx.Response(503)))
+    assert run.post_event("http://api.test", {"camera_id": "cam-01"}, b"mp4", b"jpg", fail) is None
+    assert len(calls) == 3 and len(list((tmp_path / "outbox").iterdir())) == 1
+
+    ok = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"id": "e2"})))
+    run.flush_outbox("http://api.test", ok)
+    assert list((tmp_path / "outbox").iterdir()) == []
+
+
+def test_size_estimate():
+    assert run.size_estimate([0, 0, 10, 10], 100, 100) == "medium"
+    assert run.size_estimate([0, 0, 5, 5], 100, 100) == "small"
+    assert run.size_estimate([0, 0, 50, 50], 100, 100) == "large"
+    assert run.size_estimate(None, 100, 100) == "medium"

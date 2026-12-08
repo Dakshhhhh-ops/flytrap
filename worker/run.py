@@ -1,0 +1,247 @@
+"""FlyTrap worker: video -> predictor alarm -> blurred clip + still -> POST /api/events.
+
+Privacy rule: every frame is blurred in memory before it reaches ffmpeg or a jpg encoder.
+"""
+import argparse
+import collections
+import json
+import os
+import subprocess
+import tempfile
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import cv2
+import httpx
+import numpy as np
+
+OUTBOX = Path(__file__).parent / "outbox"
+PRE_SEC, POST_SEC = 10.0, 10.0
+# shortcut: area fractions picked by eye, tune on demo footage
+SMALL_MAX, MEDIUM_MAX = 0.01, 0.05
+BLUR_CLASSES = [0, 1, 2, 3, 5, 7]  # COCO: person, bicycle, car, motorcycle, bus, truck
+YOLO_WEIGHTS = "yolo11n.pt"
+RTSP_BUFFER_SEC, RTSP_STEP_SEC, DEDUP_SEC = 40.0, 10.0, 60.0
+
+
+def size_estimate(bbox, frame_w, frame_h):
+    if not bbox:
+        return "medium"  # no bbox from the model: neutral middle weight
+    frac = bbox[2] * bbox[3] / float(frame_w * frame_h)
+    return "small" if frac < SMALL_MAX else "medium" if frac < MEDIUM_MAX else "large"
+
+
+def yolo_detector():
+    from ultralytics import YOLO
+
+    model = YOLO(YOLO_WEIGHTS)
+
+    def detect(frame):
+        r = model(frame, classes=BLUR_CLASSES, conf=0.25, verbose=False)[0]
+        return [tuple(map(int, b)) for b in r.boxes.xyxy.tolist()]
+
+    return detect
+
+
+def blur_frame(frame, boxes):
+    """Pixelate then Gaussian-blur each x1,y1,x2,y2 box, padded 10%."""
+    h, w = frame.shape[:2]
+    out = frame.copy()
+    for x1, y1, x2, y2 in boxes:
+        px, py = int((x2 - x1) * 0.1), int((y2 - y1) * 0.1)
+        x1, y1, x2, y2 = max(0, x1 - px), max(0, y1 - py), min(w, x2 + px), min(h, y2 + py)
+        if x2 <= x1 or y2 <= y1:
+            continue
+        roi = out[y1:y2, x1:x2]
+        small = cv2.resize(roi, (max(1, (x2 - x1) // 16), max(1, (y2 - y1) // 16)), interpolation=cv2.INTER_AREA)
+        roi = cv2.resize(small, (x2 - x1, y2 - y1), interpolation=cv2.INTER_NEAREST)
+        out[y1:y2, x1:x2] = cv2.GaussianBlur(roi, (51, 51), 0)
+    return out
+
+
+def encode_h264(frames, fps):
+    """Pipe already-blurred BGR frames into ffmpeg; return browser-playable mp4 bytes."""
+    h, w = frames[0].shape[:2]
+    fd, out = tempfile.mkstemp(suffix=".mp4")
+    os.close(fd)
+    try:
+        cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
+               "-s", f"{w}x{h}", "-r", f"{fps:.3f}", "-i", "-",
+               "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast",
+               "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]
+        subprocess.run(cmd, input=b"".join(f.tobytes() for f in frames), check=True)
+        return Path(out).read_bytes()
+    finally:
+        os.remove(out)
+
+
+def make_media(frames, fps, onset_idx, detect):
+    """frames: list of raw frames around the onset. Returns (clip_mp4_bytes, still_jpg_bytes)."""
+    blurred = [blur_frame(f, detect(f)) for f in frames]
+    still = blurred[min(len(blurred) - 1, onset_idx + int(POST_SEC * fps) - 1)]  # pile after the dump
+    ok, jpg = cv2.imencode(".jpg", still, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    assert ok
+    return encode_h264(blurred, fps), jpg.tobytes()
+
+
+def read_window(path, onset_sec):
+    """Read raw frames onset-10s..onset+10s from a file. Returns (frames, fps, onset_idx)."""
+    cap = cv2.VideoCapture(path)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    start = max(0, int((onset_sec - PRE_SEC) * fps))
+    cap.set(cv2.CAP_PROP_POS_FRAMES, start)
+    frames = []
+    for _ in range(int((PRE_SEC + POST_SEC) * fps)):
+        ok, f = cap.read()
+        if not ok:
+            break
+        frames.append(f)
+    cap.release()
+    if not frames:
+        raise ValueError(f"no frames read from {path} at {onset_sec}s")
+    return frames, fps, int(onset_sec * fps) - start
+
+
+def build_meta(camera_id, alarm, onset_ts, frame_w, frame_h, source, model):
+    return {
+        "camera_id": camera_id,
+        "onset_ts": onset_ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "onset_sec": round(float(alarm["onset_sec"]), 2),
+        "dump_type": alarm.get("dump_type") or "unknown",
+        "confidence": float(alarm.get("confidence", 0.0)),
+        "bbox": alarm.get("bbox"),
+        "size_estimate": size_estimate(alarm.get("bbox"), frame_w, frame_h),
+        "source": source,
+        "model": model,
+    }
+
+
+def post_event(api, meta, clip, still, client=None, retries=3):
+    """POST multipart event; on final failure save to the outbox. Returns event id or None."""
+    client = client or httpx.Client(timeout=60)
+    files = {"clip": ("clip.mp4", clip, "video/mp4"), "still": ("still.jpg", still, "image/jpeg")}
+    for attempt in range(retries):
+        try:
+            r = client.post(f"{api.rstrip('/')}/api/events", data={"meta": json.dumps(meta)}, files=files)
+            r.raise_for_status()
+            return r.json()["id"]
+        except (httpx.HTTPError, KeyError, ValueError) as e:
+            print(f"POST failed ({attempt + 1}/{retries}): {e}")
+            if attempt < retries - 1:
+                time.sleep(2 ** attempt)
+    d = OUTBOX / uuid.uuid4().hex
+    d.mkdir(parents=True)
+    (d / "meta.json").write_text(json.dumps(meta))
+    (d / "clip.mp4").write_bytes(clip)
+    (d / "still.jpg").write_bytes(still)
+    print(f"saved to outbox: {d}")
+    return None
+
+
+def flush_outbox(api, client=None):
+    import shutil
+
+    for d in sorted(OUTBOX.glob("*")) if OUTBOX.exists() else []:
+        meta = json.loads((d / "meta.json").read_text())
+        clip, still = (d / "clip.mp4").read_bytes(), (d / "still.jpg").read_bytes()
+        shutil.rmtree(d)  # post_event re-saves under a new dir if it still fails
+        print(d.name, "->", post_event(api, meta, clip, still, client))
+
+
+def load_predictor(kind, weights):
+    if kind == "framediff":
+        from ml.baselines import FrameDiffBaseline
+
+        return FrameDiffBaseline()
+    from ml.flytrap_model import load_flytrap
+
+    return load_flytrap(weights) if weights else load_flytrap()
+
+
+def handle_alarm(alarm, frames, fps, onset_idx, onset_ts, args, predictor, detect, source, client=None):
+    clip, still = make_media(frames, fps, onset_idx, detect)
+    h, w = frames[0].shape[:2]
+    meta = build_meta(args.camera, alarm, onset_ts, w, h, source, getattr(predictor, "name", "flytrap-v1"))
+    eid = post_event(args.api, meta, clip, still, client)
+    print(f"alarm at {meta['onset_sec']}s conf {meta['confidence']:.2f} -> event {eid}")
+    return meta
+
+
+def process_file(args, predictor, detect, client=None):
+    alarms = predictor.predict(args.source)
+    if not alarms:
+        print("no alarm")
+        return None
+    alarm = alarms[0]  # contract: at most one alarm per video
+    frames, fps, onset_idx = read_window(args.source, alarm["onset_sec"])
+    return handle_alarm(alarm, frames, fps, onset_idx, datetime.now(timezone.utc), args, predictor, detect, "file", client)
+
+
+def process_rtsp(args, predictor, detect):
+    cap = cv2.VideoCapture(args.source)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    buf = collections.deque(maxlen=int(RTSP_BUFFER_SEC * fps))
+    step, n, last_alarm = int(RTSP_STEP_SEC * fps), 0, None
+    while True:
+        ok, f = cap.read()
+        if not ok:
+            print("stream ended or dropped; reconnecting in 5 s")
+            time.sleep(5)
+            cap = cv2.VideoCapture(args.source)
+            continue
+        buf.append(f)
+        n += 1
+        if len(buf) < buf.maxlen or n % step:
+            continue
+        frames, now = list(buf), datetime.now(timezone.utc)
+        # predictor takes a path: raw window lives in a temp file only for this call
+        fd, tmp = tempfile.mkstemp(suffix=".mp4")
+        os.close(fd)
+        try:
+            h, w = frames[0].shape[:2]
+            vw = cv2.VideoWriter(tmp, cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+            for fr in frames:
+                vw.write(fr)
+            vw.release()
+            alarms = predictor.predict(tmp)
+        finally:
+            os.remove(tmp)
+        if not alarms:
+            continue
+        alarm = alarms[0]
+        onset_idx = int(alarm["onset_sec"] * fps)
+        if len(frames) - onset_idx < POST_SEC * fps:
+            continue  # wait for 10 s after onset; a later window will catch it
+        onset_ts = now - timedelta(seconds=(len(frames) - onset_idx) / fps)
+        if last_alarm and abs((onset_ts - last_alarm).total_seconds()) < DEDUP_SEC:
+            continue
+        last_alarm = onset_ts
+        lo = max(0, onset_idx - int(PRE_SEC * fps))
+        handle_alarm(alarm, frames[lo:onset_idx + int(POST_SEC * fps)], fps, onset_idx - lo, onset_ts,
+                     args, predictor, detect, "rtsp")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="FlyTrap worker")
+    p.add_argument("--camera", default="cam-01")
+    p.add_argument("--source", help="video file or rtsp:// url")
+    p.add_argument("--api", default="http://localhost:8000")
+    p.add_argument("--weights", default=None)
+    p.add_argument("--predictor", choices=["flytrap", "framediff"], default="flytrap")
+    p.add_argument("--flush-outbox", action="store_true")
+    args = p.parse_args(argv)
+    if args.flush_outbox:
+        return flush_outbox(args.api)
+    if not args.source:
+        p.error("--source is required")
+    predictor, detect = load_predictor(args.predictor, args.weights), yolo_detector()
+    if args.source.startswith("rtsp://"):
+        process_rtsp(args, predictor, detect)
+    else:
+        process_file(args, predictor, detect)
+
+
+if __name__ == "__main__":
+    main()
