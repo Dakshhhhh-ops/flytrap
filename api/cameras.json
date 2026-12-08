@@ -1,0 +1,5 @@
+[
+  {"camera_id": "cam-01", "name": "Demo cam 1", "lat": 37.8044, "lon": -122.2712},
+  {"camera_id": "cam-02", "name": "Demo cam 2", "lat": 37.7799, "lon": -122.2290},
+  {"camera_id": "cam-03", "name": "Demo cam 3", "lat": 37.8270, "lon": -122.2890}
+]

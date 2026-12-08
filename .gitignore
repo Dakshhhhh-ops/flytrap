@@ -18,3 +18,4 @@ worker/outbox/
 
 # web build output (built at deploy time)
 api/static/
+hard_negatives.jsonl
