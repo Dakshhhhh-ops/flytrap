@@ -1,0 +1,16 @@
+# dataset and generated media never go in the repo
+data/
+*.mp4
+*.avi
+*.mkv
+*.pt
+*.onnx
+runs/
+clips/
+*.sqlite
+*.db
+.venv/
+__pycache__/
+node_modules/
+dist/
+.env

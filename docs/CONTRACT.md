@@ -1,0 +1,118 @@
+# FlyTrap build contract
+
+This file is the single source of truth that lets the four parts be built in parallel. Change it only by agreement.
+
+## What FlyTrap is
+
+Illegal dumping is filmed by CCTV, but almost nobody acts on the footage. FlyTrap takes CCTV video, detects the moment someone dumps waste, and cuts a short clip with every person and vehicle blurred. A sanitation reviewer approves or rejects it in one click. An approved clip becomes a cleanup ticket and a pin on a hotspot map. Nothing is dispatched without human approval, and no identifiable image is ever stored.
+
+## Layout
+
+```
+ml/      training, evaluation, baselines, bench.py   (Python)
+worker/  video -> detections -> blurred clip -> POST to api   (Python)
+api/     FastAPI + SQLite: events, review, tickets, hotspots; serves web build + clips
+web/     React + Vite + TypeScript + MapLibre review console (built into api/static)
+docs/    this contract, architecture, data statement
+```
+
+- One Python virtualenv at the repo root, `.venv`. Dependencies go in `requirements.txt` at the root, split into sections per part.
+- Python 3.14 is installed. If a needed wheel (torch, ultralytics) is not available for 3.14, use `py -3.12` or `py -3.11` to create the venv and note it in the README.
+
+## Data (never committed)
+
+- `MIVIA_ROOT` env var. The default is `data/mivia-iwdd` under the repo root (gitignored).
+- Layout: `MIVIA_ROOT/train/` with 400 videos plus JSON annotations, and `MIVIA_ROOT/test/` with 100 videos plus JSON annotations. These come from the Google Drive links in https://github.com/MiviaLab/IllegalWasteDumping.
+- The exact annotation format is unknown until the download finishes. Write a loader that inspects the files and adapts to them. Expected fields: a per-video label (positive or negative), the type for positives (static or dynamic), and the dump onset time `g` in seconds or frames.
+- Reference repo for format and scorer: https://github.com/angadbajwa23/watch-the-act-iwdd (MIT licence). Read it. Code may be reused with attribution in a comment.
+- Cite in the README: Greco, Ricciardi, Sansone, Vento, Image and Vision Computing 174 (2026) 106125; Bouwmans et al., "Illegal waste dumping detection", WACV 2026 Workshops, pp. 539–548.
+
+## Evaluation rules (non-negotiable)
+
+- Splits are camera-disjoint (scene-disjoint): no camera or scene appears in both train and eval. Never report a random-split number as a headline.
+- Scoring follows the contest rule:
+  - A positive video counts as a true positive if a prediction `p` falls within `g-3 <= p <= g+10` seconds.
+  - A prediction outside that window counts as a false positive. So does any prediction on a negative video.
+  - A positive video with no prediction is a false negative.
+  - Report F1, precision, recall, median onset error (s), fps and peak memory.
+- Baselines on the same split:
+  - (a) A first-frame-only classifier (the scene-shortcut floor; watch-the-act reports F1 0.687).
+  - (b) A frame-difference / background-subtraction heuristic.
+- Never claim to beat the IWDD 2026 winner's 0.57. That was on a private test set.
+- Every number in the README comes from `ml/bench.py` output saved to `ml/results/*.json`.
+
+## Worker -> API event (HTTP POST /api/events, multipart)
+
+Form fields:
+- `meta`: JSON string with these fields:
+  ```json
+  {
+    "camera_id": "cam-01",
+    "onset_ts": "2026-12-10T21:14:05Z",
+    "onset_sec": 132.4,
+    "dump_type": "static|dynamic|unknown",
+    "confidence": 0.83,
+    "bbox": [x, y, w, h],
+    "size_estimate": "small|medium|large",
+    "source": "file|rtsp",
+    "model": "flytrap-v1"
+  }
+  ```
+- `clip`: mp4 (H.264), about 20 s: 10 s before onset to 10 s after. People and vehicles are blurred before writing.
+- `still`: jpg of the pile after the dump, also blurred.
+
+The response is `{"id": "<event_id>"}`.
+
+## Cameras
+
+Cameras live in `api/cameras.json`, which the API loads at startup:
+
+```json
+[{"camera_id": "cam-01", "name": "...", "lat": 40.0, "lon": -74.0, "zone": [[x,y],...]}]
+```
+
+`zone` is the no-dumping polygon in pixel coordinates. It is optional; if missing, the whole frame counts.
+
+## API (FastAPI, SQLite file `flytrap.db`, clips stored under `clips/`)
+
+| Method and path | Request | Response / effect |
+|---|---|---|
+| `GET /api/health` | | `{"ok": true}` |
+| `POST /api/events` | as above | creates an event with status `pending` |
+| `GET /api/events?status=pending\|approved\|rejected` | | list of `{id, camera_id, camera_name, lat, lon, onset_ts, dump_type, confidence, size_estimate, status, clip_url, still_url, created_at, reviewed_at}` |
+| `GET /api/events/{id}` | | one event |
+| `POST /api/events/{id}/approve` | `{"reviewer": "name", "note": "..."}` | status `approved`, creates a ticket, returns the ticket |
+| `POST /api/events/{id}/reject` | `{"reviewer": "name", "reason": "not_dumping\|duplicate\|other", "note": "..."}` | status `rejected`; the event id is appended to `hard_negatives.jsonl` |
+| `GET /api/tickets?status=open\|closed` | | list of `{id, event_id, camera_id, lat, lon, size_estimate, still_url, status, created_at, closed_at, priority}` |
+| `POST /api/tickets/{id}/close` | | status `closed` |
+| `GET /api/hotspots` | | per camera: `{camera_id, name, lat, lon, approved_count, open_tickets, last_event_ts}` |
+| `GET /api/stats` | | `{pending, approved, rejected, open_tickets, median_minutes_dump_to_ticket}` |
+| `GET /clips/{file}` | | serves stored media |
+| `GET /` | | serves the web build from `api/static/` |
+
+Rules:
+- Ticket `priority` = age_hours × size weight, with small=1, medium=2, large=3. Higher priority is picked up first.
+- `median_minutes_dump_to_ticket` is the median of (ticket created_at − event onset_ts) over approved events.
+- Every approve and reject is written to an `audit_log` table: who, what, when, reason.
+
+## Web (review console)
+
+- Queue: pending events, newest first. Each card shows the blurred clip (autoplay muted loop), camera, onset time, confidence, size, an Approve button and a Reject button with a reason. Keyboard shortcuts: A = approve, R = reject, J/K = next/previous.
+- Map: MapLibre with a free OSM raster style, no API key. Hotspot circles are sized by approved_count. Open tickets are pins, coloured by priority.
+- Tickets: a list sorted by priority, with a close button.
+- Stats bar from `/api/stats`.
+- Accessible: real buttons, focus states, alt text, readable contrast.
+- `npm run build` outputs to `../api/static`.
+
+## Demo data
+
+- `api/seed.py` creates `cameras.json` entries and a few demo events from any mp4 in `demo/` (gitignored).
+- Demo clips will be filmed by the team (staged dumps), so the dataset is not redistributed.
+
+## Code style
+
+- Smallest working code; no speculative abstractions.
+- Each non-trivial module gets one small test or an assert-based self-check (`pytest`).
+- No secrets in the repo.
+- Never add "Claude", "AI-generated", "Co-Authored-By" or any credit lines anywhere: code, comments, docs or commits.
+- Do NOT run git commands. The orchestrator does all git.
