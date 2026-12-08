@@ -1,0 +1,14 @@
+# api
+fastapi
+uvicorn[standard]
+python-multipart
+# worker + ml
+opencv-python
+numpy
+ultralytics
+torch
+torchvision
+scikit-learn
+# tests
+pytest
+httpx

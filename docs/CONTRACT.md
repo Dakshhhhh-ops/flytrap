@@ -16,12 +16,11 @@ web/     React + Vite + TypeScript + MapLibre review console (built into api/sta
 docs/    this contract, architecture, data statement
 ```
 
-- One Python virtualenv at the repo root, `.venv`. Dependencies go in `requirements.txt` at the root, split into sections per part.
-- Python 3.14 is installed. If a needed wheel (torch, ultralytics) is not available for 3.14, use `py -3.12` or `py -3.11` to create the venv and note it in the README.
+- One shared Python 3.11 virtualenv **outside OneDrive**: `C:/dev/venvs/flytrap` (python: `C:/dev/venvs/flytrap/Scripts/python.exe`). It has torch with CUDA (RTX 4050, 6 GB VRAM), ultralytics, opencv, fastapi and pytest already installed by the orchestrator. If you need another package, add it to `requirements.txt` and install it with that python's `-m pip install`; never create another venv.
 
 ## Data (never committed)
 
-- `MIVIA_ROOT` env var. The default is `data/mivia-iwdd` under the repo root (gitignored).
+- `MIVIA_ROOT` env var, default `C:/data/mivia-iwdd` (outside the repo and outside OneDrive). The user is downloading it now, so it may be incomplete. Code must work on whatever subset exists.
 - Layout: `MIVIA_ROOT/train/` with 400 videos plus JSON annotations, and `MIVIA_ROOT/test/` with 100 videos plus JSON annotations. These come from the Google Drive links in https://github.com/MiviaLab/IllegalWasteDumping.
 - The exact annotation format is unknown until the download finishes. Write a loader that inspects the files and adapts to them. Expected fields: a per-video label (positive or negative), the type for positives (static or dynamic), and the dump onset time `g` in seconds or frames.
 - Reference repo for format and scorer: https://github.com/angadbajwa23/watch-the-act-iwdd (MIT licence). Read it. Code may be reused with attribution in a comment.
@@ -40,6 +39,23 @@ docs/    this contract, architecture, data statement
   - (b) A frame-difference / background-subtraction heuristic.
 - Never claim to beat the IWDD 2026 winner's 0.57. That was on a private test set.
 - Every number in the README comes from `ml/bench.py` output saved to `ml/results/*.json`.
+
+## Predictor interface (shared by ml, bench and worker)
+
+Every detector, including the FlyTrap model and both baselines, is a class in `ml/` with this interface:
+
+```python
+class Predictor:
+    name: str
+    def fit(self, videos: list["Video"]) -> None: ...          # may be a no-op
+    def predict(self, video_path: str) -> list[dict]: ...      # at most ONE alarm per video
+    # each dict: {"onset_sec": float, "confidence": float,
+    #             "bbox": [x, y, w, h] | None, "dump_type": "static|dynamic|unknown"}
+```
+
+- `Video` is the dataclass in `ml/data.py` with these fields: `path`, `camera_id`, `label` (0 or 1), `onset_sec` (float or None), `dump_type`, `fps`, `n_frames`.
+- The contest scores one alarm per video. If `predict` returns several, bench uses the first.
+- `ml/flytrap_model.py` exposes `load_flytrap(weights_path) -> Predictor`. The worker imports only that.
 
 ## Worker -> API event (HTTP POST /api/events, multipart)
 
