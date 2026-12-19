@@ -144,3 +144,11 @@ def test_review_is_atomic_and_close_is_audited(client, monkeypatch):
     assert client.post(f"/api/tickets/{t['id']}/close", json={"reviewer": "cy"}).status_code == 200
     audit = [tuple(a) for a in main.query("SELECT who, what, event_id FROM audit_log ORDER BY id")]
     assert audit == [("ana", "approved", eid2), ("cy", "ticket_closed", eid2)]
+
+
+def test_reviewer_can_correct_the_size(client):
+    eid = post(client, meta(hours_ago=2, size="small")).json()["id"]
+    assert client.post(f"/api/events/{eid}/approve", json={"reviewer": "ana", "size": "huge"}).status_code == 422
+    t = client.post(f"/api/events/{eid}/approve", json={"reviewer": "ana", "size": "large"}).json()
+    assert t["size_estimate"] == "large" and 5.9 < t["priority"] < 6.1
+    assert main.query("SELECT note FROM audit_log")[0]["note"] == "[size small -> large]"

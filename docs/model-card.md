@@ -76,4 +76,5 @@ Counted from the camera-disjoint predictions on 399 videos:
 - The model's errors land on a reviewer, not on the public: a false alarm costs a reviewer a few seconds; a missed dump leaves waste for the existing 311 process.
 - Hotspot maps can steer attention, and enforcement, toward particular neighbourhoods. Camera placement decides where FlyTrap can see, so hotspot counts reflect where cameras are as much as where dumping is.
 - Rejected events feed retraining. They only correct false alarms; missed dumps need a separate review sample.
+- On the 200 normal training videos (1.52 h, activity-heavy) it raises 33 false alarms per hour on unseen cameras; at `--min-confidence 0.8` that is 3 per hour, with recall down from 0.74 to 0.39.
 - People and vehicles in clips are blurred by a separate detector. See [privacy.md](privacy.md) for its gaps.

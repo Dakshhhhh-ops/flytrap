@@ -1,5 +1,7 @@
 import json
 import subprocess
+import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import cv2
@@ -56,7 +58,7 @@ def test_file_pipeline_posts_blurred_h264(video, tmp_path):
         seen["ctype"] = req.headers["content-type"]
         return httpx.Response(200, json={"id": "evt-1"})
 
-    args = SimpleNamespace(camera="cam-01", source=video, api="http://api.test")
+    args = SimpleNamespace(camera="cam-01", source=video, api="http://api.test", min_confidence=0.0)
     client = httpx.Client(transport=httpx.MockTransport(handler))
     meta = run.process_file(args, StubPredictor(), stub_detect, client)
 
@@ -64,6 +66,8 @@ def test_file_pipeline_posts_blurred_h264(video, tmp_path):
     assert meta["camera_id"] == "cam-01" and meta["source"] == "file" and meta["model"] == "stub-v0"
     assert meta["onset_sec"] == ONSET and meta["dump_type"] == "static" and meta["bbox"] == [100, 80, 30, 20]
     assert meta["size_estimate"] == "medium" and meta["onset_ts"].endswith("Z")
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(meta["onset_ts"])
+    assert 15 <= age.total_seconds() < 60  # the dump is 15 s before the end of the recording, not "now"
     assert set(meta) == {"camera_id", "onset_ts", "onset_sec", "dump_type", "confidence", "bbox",
                          "size_estimate", "source", "model"}
     for name in (b'name="meta"', b'name="clip"', b'name="still"'):
@@ -116,6 +120,24 @@ def test_carry_boxes_covers_missed_frames():
     assert run.carry_boxes(per, 1) == [[(1, 1, 2, 2)], [(1, 1, 2, 2)], [(1, 1, 2, 2)], [], []]
 
 
+def test_missed_boxes_finds_movers_and_parked_vehicles():
+    rng = np.random.default_rng(0)
+    frames = []
+    for i in range(40):
+        f = np.full((240, 480, 3), 100, np.uint8) + rng.integers(0, 6, (240, 480, 3), dtype=np.uint8)
+        f[20:80, 300:380] = 200  # parked, detected in frame 0 only
+        f[150:200, i * 10:i * 10 + 50] = 220  # moving, never detected
+        if i >= 30:
+            f[180:230, 420:470] = 30  # waste left behind: must stay visible
+        frames.append(f)
+    out = run.missed_boxes(frames, [[(300, 20, 380, 80, True)]] + [[]] * 39, 10)
+
+    def covered(i, x, y):
+        return any(x1 <= x <= x2 and y1 <= y <= y2 for x1, y1, x2, y2 in out[i])
+    assert covered(39, 340, 50) and covered(20, 225, 175)
+    assert not covered(39, 445, 215) and not covered(20, 100, 50)
+
+
 def test_post_sends_worker_token(monkeypatch):
     monkeypatch.setenv("FLYTRAP_WORKER_TOKEN", "w1")
     seen = []
@@ -133,3 +155,39 @@ def test_read_window_shrinks_large_fast_video(tmp_path):
     frames, fps, onset_idx, scale = run.read_window(p, 2.0)
     assert (len(frames), fps, onset_idx, scale) == (45, 15.0, 30, 0.5) and frames[0].shape == (540, 960, 3)
     assert abs(int(frames[onset_idx][0, 0, 0]) - 60) <= 2  # still the frame at 2 s
+
+
+def test_rtsp_keeps_reading_while_the_detector_is_busy(tmp_path, monkeypatch):
+    """A slow detector must get the newest frames next time, not fall further behind the stream."""
+    class Stream:
+        def __init__(self, _):
+            self.i = 0
+
+        def get(self, _):
+            return 10.0
+
+        def read(self):
+            time.sleep(0.005)
+            self.i += 1
+            return True, np.full((32, 32, 3), divmod(self.i, 256) + (0,), np.uint8)
+
+    read_at = []
+
+    class Slow:
+        def predict(self, path):
+            read_at.append(time.perf_counter())
+            if len(read_at) == 2:
+                raise KeyboardInterrupt
+            time.sleep(1.5)
+            return []
+
+    last = []
+    monkeypatch.setattr(run, "RAW_TMP", tmp_path / "raw")
+    monkeypatch.setattr(run, "RTSP_BUFFER_SEC", 2.0)
+    monkeypatch.setattr(run, "RTSP_STEP_SEC", 1.0)
+    monkeypatch.setattr(run, "cv2", SimpleNamespace(**{**vars(cv2), "VideoCapture": Stream, "VideoWriter":
+                        lambda *a: SimpleNamespace(write=lambda f: last.append(int(f[0, 0, 0]) * 256 + int(f[0, 0, 1])), release=lambda: None)}))
+    with pytest.raises(KeyboardInterrupt):
+        run.process_rtsp(SimpleNamespace(source="rtsp://x", camera="cam-01", api="", min_confidence=0.0), Slow(), stub_detect)
+    assert max(b - a for a, b in zip(last, last[1:])) > 100  # 1.5 s of stream went by; the second window skipped ahead
+    assert list((tmp_path / "raw").iterdir()) == []

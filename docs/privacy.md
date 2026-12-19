@@ -19,11 +19,11 @@ Media files get random names on upload. The client's file name is never used. Ca
 
 ## Blurring
 
-The worker blurs before it encodes. Ten times a second through the clip window it runs a COCO YOLO11n detector for people, bicycles, cars, motorcycles, buses and trucks, at a deliberately low confidence, also blurs each box for half a second before and after, pads it by 10%, pixelates it into blocks of at least 16 px (1/40 of the frame width) and applies a 51x51 Gaussian blur. Only the blurred frames are passed to ffmpeg and the JPEG encoder (`worker/run.py`, `make_media`).
+The worker blurs before it encodes. Ten times a second through the clip window it runs a COCO YOLO11n detector for people, bicycles, cars, motorcycles, buses and trucks, at a deliberately low confidence, also blurs each box for half a second before and after, pads it by 10%, pixelates it into blocks of at least 16 px (1/40 of the frame width) and applies a 51x51 Gaussian blur. Two more checks cover what the detector misses: any region that changes within 0.4 s and fills at least 0.2% of the frame is blurred too, and a vehicle seen once stays blurred for as long as that part of the picture does not change. Only the blurred frames are passed to ffmpeg and the JPEG encoder (`worker/run.py`, `make_media`).
 
 Known gaps:
 
-- A person or vehicle the detector misses is not blurred. This is most likely for small, distant, partly hidden or badly lit people. The reviewer sees every clip before it goes anywhere and should reject one that shows an identifiable person.
+- A person or vehicle that stands still and is never recognised is not blurred. This is most likely for small, distant, partly hidden or badly lit ones. In one night test video the detector took a parked scooter's delivery box for a suitcase, and the scooter stayed visible. The reviewer sees every clip before it goes anywhere and should reject one that shows an identifiable person.
 - Blur covers people and vehicles, not other identifying content such as house numbers or signs on a property.
 - In RTSP mode the detector takes a file path, so the raw 40 s buffer is written to a temp file for one predict call and deleted in a `finally` block. A crash at the wrong moment could leave that file in `FLYTRAP_TMP`; the worker wipes that folder when it starts. Running the worker on the camera's own network keeps that risk on site.
 - In file mode the source video is the operator's own file. FlyTrap reads it and does not copy it, but it does not delete it either.

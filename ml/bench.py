@@ -1,6 +1,6 @@
 """Camera-disjoint benchmark.
 
-python -m ml.bench --predictor firstframe|framediff|flytrap --folds 5 [--eval-test] [--root DIR] [--limit N]
+python -m ml.bench --predictor fixedtime|firstframe|framediff|flytrap --folds 5 [--eval-test] [--root DIR] [--limit N]
 Writes ml/results/<predictor>-<timestamp>.json. Every README number must come from one of these files.
 """
 import argparse
@@ -25,6 +25,9 @@ def make(name):
     if name == "firstframe":
         from ml.baselines import FirstFrameClassifier
         return FirstFrameClassifier()
+    if name == "fixedtime":
+        from ml.baselines import FixedTimeBaseline
+        return FixedTimeBaseline()
     if name == "framediff":
         from ml.baselines import FrameDiffBaseline
         return FrameDiffBaseline()
@@ -72,7 +75,7 @@ def measure_speed(pred, videos):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--predictor", required=True, choices=["firstframe", "framediff", "flytrap"])
+    ap.add_argument("--predictor", required=True, choices=["fixedtime", "firstframe", "framediff", "flytrap"])
     ap.add_argument("--folds", type=int, default=5)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--eval-test", action="store_true", help="also fit on all of train and score the test split")

@@ -17,52 +17,56 @@ export default function MapView() {
   const [err, setErr] = useState(false)
 
   useEffect(() => {
-    const map = new maplibregl.Map({ container: el.current!, style, center: [-74, 40], zoom: 11 })
+    const map = new maplibregl.Map({ container: el.current!, style, center: [0, 20], zoom: 1 })
     map.addControl(new maplibregl.NavigationControl(), 'top-right')
     let dead = false
+    const loaded = new Promise((done) => map.once('load', done))
 
-    map.on('load', async () => {
+    // pins and position do not wait for the map tiles, which can be slow or blocked
+    const start = async () => {
       try {
         const [hsAll, tsAll] = await Promise.all([api.hotspots(), api.tickets('open')])
         // cameras missing from cameras.json have no coordinates
         const hs = hsAll.filter((h) => h.lat != null && h.lon != null) as (typeof hsAll[number] & { lat: number; lon: number })[]
         const ts = tsAll.filter((t) => t.lat != null && t.lon != null) as (typeof tsAll[number] & { lat: number; lon: number })[]
         if (dead) return
-        map.addSource('hot', {
-          type: 'geojson',
-          data: {
-            type: 'FeatureCollection',
-            features: hs.map((h) => ({
-              type: 'Feature',
-              geometry: { type: 'Point', coordinates: [h.lon, h.lat] },
-              properties: { ...h },
-            })),
-          },
-        })
-        map.addLayer({
-          id: 'hot', type: 'circle', source: 'hot',
-          paint: {
-            'circle-radius': ['interpolate', ['linear'], ['get', 'approved_count'], 0, 8, 20, 40],
-            'circle-color': '#c2410c', 'circle-opacity': 0.35,
-            'circle-stroke-color': '#7c2d12', 'circle-stroke-width': 2,
-          },
-        })
-        map.on('click', 'hot', (e) => {
-          const p = e.features![0].properties as Record<string, string | number>
-          new maplibregl.Popup().setLngLat(e.lngLat)
-            .setHTML(`<strong>${esc(String(p.name))}</strong><br>${p.approved_count} approved · ${p.open_tickets} open`)
-            .addTo(map)
-        })
-        map.on('mouseenter', 'hot', () => (map.getCanvas().style.cursor = 'pointer'))
-        map.on('mouseleave', 'hot', () => (map.getCanvas().style.cursor = ''))
+        const addHotspots = () => {
+          map.addSource('hot', {
+            type: 'geojson',
+            data: {
+              type: 'FeatureCollection',
+              features: hs.map((h) => ({
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: [h.lon, h.lat] },
+                properties: { ...h },
+              })),
+            },
+          })
+          map.addLayer({
+            id: 'hot', type: 'circle', source: 'hot',
+            paint: {
+              'circle-radius': ['interpolate', ['linear'], ['get', 'approved_count'], 0, 8, 20, 40],
+              'circle-color': '#c2410c', 'circle-opacity': 0.35,
+              'circle-stroke-color': '#7c2d12', 'circle-stroke-width': 2,
+            },
+          })
+          map.on('click', 'hot', (e) => {
+            const p = e.features![0].properties as Record<string, string | number>
+            new maplibregl.Popup().setLngLat(e.lngLat)
+              .setHTML(`<strong>${esc(String(p.name))}</strong><br>${p.approved_count} approved · ${p.open_tickets} open`)
+              .addTo(map)
+          })
+          map.on('mouseenter', 'hot', () => (map.getCanvas().style.cursor = 'pointer'))
+          map.on('mouseleave', 'hot', () => (map.getCanvas().style.cursor = ''))
+        }
+        loaded.then(() => { if (!dead) addHotspots() })
 
-        const max = Math.max(1, ...ts.map((t) => t.priority))
         for (const t of ts) {
           const popup = new maplibregl.Popup({ offset: 25 }).setHTML(
             `<strong>${esc(t.camera_name)}</strong><br>${esc(t.size_estimate)} pile · priority ${t.priority.toFixed(1)}` +
             `<img class="popup-still" src="${esc(t.still_url)}" alt="Blurred still of dumped waste at ${esc(t.camera_name)}">`,
           )
-          const m = new maplibregl.Marker({ color: COLOUR[priorityLevel(t.priority, max)] }).setLngLat([t.lon, t.lat]).setPopup(popup).addTo(map)
+          const m = new maplibregl.Marker({ color: COLOUR[priorityLevel(t.priority)] }).setLngLat([t.lon, t.lat]).setPopup(popup).addTo(map)
           m.getElement().setAttribute('aria-label', `Open ticket at ${t.camera_name}, priority ${t.priority.toFixed(1)}`)
         }
 
@@ -75,7 +79,8 @@ export default function MapView() {
       } catch {
         if (!dead) setErr(true)
       }
-    })
+    }
+    start()
     return () => { dead = true; map.remove() }
   }, [])
 

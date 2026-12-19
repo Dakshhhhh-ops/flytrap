@@ -23,8 +23,8 @@ test('tickets sort by priority desc', () => {
   expect(t.sort(byPriority).map((x) => x.priority)).toEqual([9, 4, 1])
 })
 
-test('priority level is relative to the highest open ticket', () => {
-  expect([9, 4, 1].map((p) => priorityLevel(p, 9))).toEqual(['high', 'medium', 'low'])
+test('priority level does not depend on the other tickets', () => {
+  expect([24, 6, 1.3].map(priorityLevel)).toEqual(['high', 'medium', 'low'])
 })
 
 test('ago formats minutes, hours and days', () => {

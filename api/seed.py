@@ -22,17 +22,50 @@ EVENTS = ROOT / "demo" / "events"
 
 
 def synthetic_clip(out: Path, seed: int) -> None:
-    """A few seconds of a grey 'street' where a brown box (the dump) appears halfway."""
+    """A drawn street: a blurred figure carries waste in, leaves it by the wall and walks off. Labelled as drawn."""
     import cv2  # only the synthetic path needs opencv + ffmpeg; the deploy image ships pre-made events
     import numpy as np
 
-    raw = out.with_suffix(".raw.mp4")
-    w = cv2.VideoWriter(str(raw), cv2.VideoWriter_fourcc(*"mp4v"), 10, (320, 240))
+    W, H, FPS, SEC, DROP = 640, 360, 10, 20, 10
     rng = np.random.default_rng(seed)
-    for i in range(60):
-        f = np.full((240, 320, 3), 90, np.uint8) + rng.integers(0, 12, (240, 320, 3), dtype=np.uint8)
-        if i >= 30:
-            cv2.rectangle(f, (140, 150), (200, 200), (40, 70, 120), -1)
+    wall, road = [((120, 140, 160), (95, 95, 95)), ((110, 120, 115), (70, 72, 78)), ((95, 120, 150), (105, 105, 100))][seed % 3]
+    street = np.full((H, W, 3), road, np.uint8)
+    street[:150] = wall
+    for y in range(0, 150, 15):  # bricks
+        cv2.line(street, (0, y), (W, y), [int(c * .85) for c in wall], 1)
+        for x in range((y // 15 % 2) * 20, W, 40):
+            cv2.line(street, (x, y), (x, y + 15), [int(c * .85) for c in wall], 1)
+    street[150:215] = (165, 168, 170)  # pavement
+    street[215:222] = (120, 122, 125)  # kerb
+    for x in range(20, W, 120):
+        cv2.rectangle(street, (x, 290), (x + 60, 296), (200, 205, 205), -1)
+    street = np.clip(street + rng.normal(0, 5, street.shape), 0, 255).astype(np.uint8)
+    spot = 250 + 70 * (seed % 3)
+    bags = [(int(rng.integers(-24, 24) * (1 + seed % 3)), int(rng.integers(13, 20))) for _ in range(3 + 2 * (seed % 3))]
+
+    def waste(img, x, y):
+        cv2.rectangle(img, (x - 18, y - 30), (x + 16, y), (90, 135, 175), -1)
+        cv2.line(img, (x - 1, y - 30), (x - 1, y), (70, 105, 140), 2)
+        for dx, r in bags:
+            cv2.ellipse(img, (x + dx, y - r + 4), (r, r), 0, 0, 360, (45, 42, 40), -1)
+            cv2.circle(img, (x + dx, y - 2 * r + 4), 4, (60, 57, 55), -1)
+
+    raw = out.with_suffix(".raw.mp4")
+    w = cv2.VideoWriter(str(raw), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
+    for i in range(SEC * FPS):
+        t, f = i / FPS, street.copy()
+        x = int(-60 + (spot + 25) * min(1, (t - 3) / (DROP - 3))) if t < DROP else int(spot - 35 - (t - DROP) * 60)
+        if t >= DROP:
+            waste(f, spot, 205)
+        if t > 3 and x > -60:
+            if t < DROP:
+                waste(f, x + 35, 190)
+            cv2.rectangle(f, (x - 12, 125), (x + 12, 200), (110, 70, 50), -1)
+            cv2.circle(f, (x, 112), 12, (120, 150, 190), -1)
+            x1, x2 = max(0, x - 34), min(W, x + 26)
+            if x2 > x1:
+                f[88:212, x1:x2] = cv2.GaussianBlur(f, (51, 51), 0)[88:212, x1:x2]
+        cv2.putText(f, "DRAWN DEMO SCENE", (10, H - 12), cv2.FONT_HERSHEY_SIMPLEX, .45, (235, 235, 235), 1, cv2.LINE_AA)
         w.write(f)
     w.release()
     # browsers need H.264
@@ -60,9 +93,9 @@ def make_synthetic(dest: Path, n: int = 3) -> None:
         d.mkdir(parents=True, exist_ok=True)
         synthetic_clip(d / "clip.mp4", i)
         (d / "still.jpg").write_bytes(still_of(d / "clip.mp4"))
-        meta = {"camera_id": cams[i % len(cams)], "onset_ts": "2026-01-01T00:00:00Z", "onset_sec": 3.0,
+        meta = {"camera_id": cams[i % len(cams)], "onset_ts": "2026-01-01T00:00:00Z", "onset_sec": 10.0,
                 "dump_type": ["static", "dynamic"][i % 2], "confidence": round(0.9 - 0.1 * i, 2),
-                "bbox": [140, 150, 60, 50], "size_estimate": ["small", "medium", "large"][i % 3],
+                "bbox": [220 + 70 * (i % 3), 165, 60, 45], "size_estimate": ["small", "medium", "large"][i % 3],
                 "source": "file", "model": "synthetic"}
         (d / "meta.json").write_text(json.dumps(meta))
 

@@ -71,7 +71,8 @@ def _views(x):
                         for c in crops])
 
 
-def _extract(path):
+def _extract(path, known=(), shift=0):
+    """known: rows of an earlier window that started `shift` whole seconds before this one; reused, not recomputed."""
     import torch
     model, dev = _load()
     dtype = next(model.parameters()).dtype
@@ -82,6 +83,10 @@ def _extract(path):
     out = []
     with torch.inference_mode():
         for s in range(0, max(1, n - FPS + 1), FPS):  # one clip per second while >= 1 s of real frames remains
+            r = s // FPS + shift
+            if r < len(known) - CLIP // FPS + 1:  # the last rows were padded with a repeated frame
+                out.append(known[r])
+                continue
             idx = [min(s + j, n - 1) for j in range(CLIP)]
             x = torch.from_numpy(fr[idx]).to(dev).permute(0, 3, 1, 2).float() / 255
             x = ((_views(x) - mean) / std).to(dtype)

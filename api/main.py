@@ -55,6 +55,10 @@ class Approve(BaseModel):
     note: str = Field(default="", max_length=2000)
 
 
+class ApproveSized(Approve):
+    size: Optional[Literal["small", "medium", "large"]] = None  # the reviewer's correction of the automatic estimate
+
+
 class Reject(Approve):
     reason: Literal["not_dumping", "duplicate", "other"]
 
@@ -249,15 +253,18 @@ def get_event(eid: str):
     return event_out(get_row(eid))
 
 
-def review(eid: str, status: str, who: str, reason: Optional[str], note: str, ticket: Optional[str] = None) -> str:
+def review(eid: str, status: str, who: str, reason: Optional[str], note: str, ticket: Optional[str] = None,
+           size: Optional[str] = None) -> str:
     """Atomic: only a still-pending event changes; status, audit row and ticket commit together."""
-    get_row(eid)  # 404 if unknown
+    was = get_row(eid)["size_estimate"]  # 404 if unknown
+    if size and size != was:
+        note = f"{note} [size {was} -> {size}]".strip()
     ts = now()
     con = db()
     try:
         with con:
-            n = con.execute("UPDATE events SET status = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'",
-                            (status, ts, eid)).rowcount
+            n = con.execute("UPDATE events SET status = ?, reviewed_at = ?, size_estimate = COALESCE(?, size_estimate) "
+                            "WHERE id = ? AND status = 'pending'", (status, ts, size, eid)).rowcount
             if not n:
                 raise HTTPException(409, "event already reviewed")
             con.execute("INSERT INTO audit_log (who, what, event_id, reason, note, at) VALUES (?,?,?,?,?,?)",
@@ -270,9 +277,9 @@ def review(eid: str, status: str, who: str, reason: Optional[str], note: str, ti
 
 
 @app.post("/api/events/{eid}/approve", dependencies=[reviewer_auth])
-def approve(eid: str, body: Approve):
+def approve(eid: str, body: ApproveSized):
     tid = uuid.uuid4().hex
-    review(eid, "approved", body.reviewer, None, body.note, ticket=tid)
+    review(eid, "approved", body.reviewer, None, body.note, ticket=tid, size=body.size)
     return ticket_out(query(TICKET_SQL + " WHERE t.id = ?", (tid,))[0])
 
 

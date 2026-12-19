@@ -97,7 +97,7 @@ Cameras live in `api/cameras.json`, which the API loads at startup:
 | `POST /api/events` | as above | creates an event with status `pending` |
 | `GET /api/events?status=pending\|approved\|rejected` | | list of `{id, camera_id, camera_name, lat, lon, onset_ts, dump_type, confidence, size_estimate, status, clip_url, still_url, created_at, reviewed_at}` |
 | `GET /api/events/{id}` | | one event |
-| `POST /api/events/{id}/approve` | `{"reviewer": "name", "note": "..."}` | status `approved`, creates a ticket, returns the ticket |
+| `POST /api/events/{id}/approve` | `{"reviewer": "name", "note": "...", "size": "small\|medium\|large"}` (`size` optional: corrects the estimate) | status `approved`, creates a ticket, returns the ticket |
 | `POST /api/events/{id}/reject` | `{"reviewer": "name", "reason": "not_dumping\|duplicate\|other", "note": "..."}` | status `rejected`; the event id is appended to `hard_negatives.jsonl` |
 | `GET /api/tickets?status=open\|closed` | | list of `{id, event_id, camera_id, camera_name, lat, lon, size_estimate, still_url, status, created_at, closed_at, priority}` |
 | `POST /api/tickets/{id}/close` | | status `closed` |

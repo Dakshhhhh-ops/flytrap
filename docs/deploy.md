@@ -26,7 +26,7 @@ python worker/run.py --camera cam-01 --source demo/staged1.mp4 --api http://127.
 cp -r worker/outbox/* demo/events/
 ```
 
-Note: `.gitignore` ignores `*.mp4`, so a git-push deploy will not include `demo/events/*/clip.mp4` and falls back to synthetic events. To ship the real clips, either add `!demo/events/**` to `.gitignore` or deploy from the local folder with the CLI (`deployxa deploy` uploads the directory).
+`.gitignore` ignores `*.mp4` except `demo/events/*/clip.mp4`, so committed demo events are included in a git-push deploy. Check every clip for anyone identifiable before committing it.
 
 ## Deployxa (sponsor)
 

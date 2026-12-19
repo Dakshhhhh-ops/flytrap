@@ -64,8 +64,8 @@ async function req<T>(path: string, body?: unknown): Promise<T> {
 
 export const api = {
   events: (status: Event['status']) => req<Event[]>(`/api/events?status=${status}`),
-  approve: (id: string, reviewer: string, note = '') =>
-    req<Ticket>(`/api/events/${encodeURIComponent(id)}/approve`, { reviewer, note }),
+  approve: (id: string, reviewer: string, size: Size) =>
+    req<Ticket>(`/api/events/${encodeURIComponent(id)}/approve`, { reviewer, size }),
   reject: (id: string, reviewer: string, reason: RejectReason, note = '') =>
     req<unknown>(`/api/events/${encodeURIComponent(id)}/reject`, { reviewer, reason, note }),
   tickets: (status: Ticket['status']) => req<Ticket[]>(`/api/tickets?status=${status}`),
@@ -79,8 +79,8 @@ export const newestFirst = (a: Event, b: Event) => b.onset_ts.localeCompare(a.on
 
 // Shared by the tickets list and the map pins so both show the same level.
 export type Level = 'high' | 'medium' | 'low'
-export const priorityLevel = (p: number, max: number): Level =>
-  p >= max * 0.66 ? 'high' : p >= max * 0.33 ? 'medium' : 'low'
+// Priority is hours waiting x size weight (1 to 3): high = a large pile after 8 h, or a small one after a day.
+export const priorityLevel = (p: number): Level => (p >= 24 ? 'high' : p >= 6 ? 'medium' : 'low')
 
 export function ago(ts: string, now = Date.now()): string {
   const m = Math.max(0, Math.round((now - new Date(ts).getTime()) / 60000))

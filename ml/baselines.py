@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from ml.data import probe
+from ml.score import score
 
 
 @lru_cache(None)
@@ -67,6 +68,18 @@ class FirstFrameClassifier:
         dur = n / fps if fps else 0.0
         return [{"onset_sec": float(min(max(dur / 2 + self.offset, 0.0), dur)), "confidence": p,
                  "bbox": None, "dump_type": "unknown"}]
+
+
+class FixedTimeBaseline:
+    """Never looks at the video: alarms on every one at the second that scores best on the training videos."""
+    name = "fixedtime"
+
+    def fit(self, videos):
+        gt = {v.id: (v.onset_sec if v.label else None) for v in videos}
+        self.sec = max(range(61), key=lambda t: score(gt, dict.fromkeys(gt, t))["f1"])
+
+    def predict(self, video_path):
+        return [{"onset_sec": float(self.sec), "confidence": 0.5, "bbox": None, "dump_type": "unknown"}]
 
 
 class FrameDiffBaseline:

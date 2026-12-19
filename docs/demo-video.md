@@ -36,13 +36,13 @@ Record each clip two or three times and keep the cleanest take. Name takes `..._
 
 ### Loading clips into the app
 
-Use the worker, not `api/seed.py`, for the staged clips. The seed script posts `demo/*.mp4` as they are, without blurring, and it would also turn the negative clip into a fake event. Use seed only with an empty `demo/` (it then makes synthetic clips) if you need filler cards in the queue.
+Use the worker, not `api/seed.py`, for the staged clips. The seed script only loads blurred events from `demo/events/` or makes drawn ones. To put a staged event in the deployed demo, stop the API, run the worker on the clip (after three failed tries it saves the blurred event in `worker/outbox/`), move that folder to `demo/events/<name>/` and commit it.
 
 ```
 C:/dev/venvs/flytrap/Scripts/python.exe -m worker.run --camera cam-01 --source demo/cam01_day_static.mp4 --api http://localhost:8000
 ```
 
-Map `cam01_*` to `--camera cam-01`, `cam02_*` to `cam-02`, `cam03_*` to `cam-03` (the names in `api/cameras.json`). Before recording, rename the cameras in `api/cameras.json` from "Demo cam 1/2/3" to something readable such as "Alley behind 5th St (staged)", and keep the word "staged" so nobody mistakes them for real city cameras.
+Map `cam01_*` to `--camera cam-01`, `cam02_*` to `cam-02`, `cam03_*` to `cam-03` (the names in `api/cameras.json`). Before recording, rename the cameras in `api/cameras.json` from the "(demo)" names to something such as "Alley behind 5th St (staged)", and keep the word "staged" so nobody mistakes them for real city cameras.
 
 ## 2. Timed script (target 2:40)
 
@@ -84,20 +84,21 @@ Narration is written to be read at a normal pace, about 150 words a minute. Read
 
   | Method (same camera-disjoint split) | F1 | Precision | Recall | Median onset error |
   |---|---|---|---|---|
-  | First-frame-only classifier | [TBD] | [TBD] | [TBD] | [TBD] |
-  | Frame-difference heuristic | [TBD] | [TBD] | [TBD] | [TBD] |
-  | FlyTrap | [TBD] | [TBD] | [TBD] | [TBD] s |
+  | Always guess the same second | 0.545 | 0.409 | 0.819 | 5.0 s |
+  | First-frame-only classifier | 0.515 | 0.502 | 0.528 | 2.0 s |
+  | Frame-difference heuristic | 0.242 | 0.204 | 0.296 | 1.8 s |
+  | FlyTrap | 0.715 | 0.688 | 0.744 | 3.0 s |
 
-  Footer: "[TBD] fps, [TBD] GB peak memory, RTX 4050 laptop. Scored with the IWDD rule: hit if within 3 s before to 10 s after the dump."
+  Footer: "27 fps, 1.0 GB peak GPU memory, RTX 4050 laptop. Scored with the IWDD rule: hit if within 3 s before to 10 s after the dump."
 - On-screen text: "Tested only on cameras the model never saw"
-- Narration: "We trained on the MIVIA illegal dumping dataset, which we can't show here because we don't have the right to redistribute it. We split it by camera, so every test video comes from a scene the model never saw. That matters: on this data a classifier that only looks at the first frame of a video scores high, because it learns where the video was filmed, not what happened. So it's our first baseline. On unseen cameras it scores [TBD]. A simple frame-difference check scores [TBD]. FlyTrap scores [TBD], with a median timing error of [TBD] seconds. The contest winner's 0.57 was on a private test set we don't have, so we don't compare against it."
-- Fill every [TBD] from `ml/bench.py` output in `ml/results/` and nothing else. If FlyTrap does not beat the first-frame baseline, say so plainly; do not drop the row.
+- Narration: "The detection method isn't ours. It follows published work by Kale and Bajwa, and their full system scores higher. What we checked is how it holds up on cameras it never saw. Always guessing the same second scores 0.55 on this data, and looking only at the first frame scores 0.52. FlyTrap scores 0.72, with a median timing error of three seconds. It also raises false alarms: one in four busy clips with no dumping still got flagged. That's why nothing goes out until a person approves it."
+- Every number comes from `ml/results/`. Keep all rows. Don't call the detector our invention.
 
 ### 1:55-2:15 Privacy and human approval
 
 - Picture: side by side, raw frame of the empty scene with our pile (no person) vs the same moment in the stored blurred clip with the person blurred. Then the Reject dropdown open on a card ("Not dumping / Duplicate / Other"), then a short look at the `audit_log` rows (reviewer, action, time, reason) in a SQLite viewer or `sqlite3 flytrap.db "select * from audit_log"` in the terminal.
 - On-screen text: "Blurred before storage" / "Nothing dispatched without a person" / "Every decision logged"
-- Narration: "People and vehicles are blurred before anything is written to disk, so FlyTrap never stores an identifiable image. It doesn't try to catch the dumper; it gets the waste picked up. Nothing goes out without a reviewer approving it, every approve and reject is logged with who, when and why, and a rejected clip is kept as a 'not dumping' example for that camera for the next retrain."
+- Narration: "People and vehicles are blurred before the clip is saved. Blurring can miss something, so a reviewer should reject a clip that shows who it is. FlyTrap doesn't try to catch the dumper; it gets the waste picked up. Nothing goes out without a reviewer approving it, every approve and reject is logged with who, when and why, and a rejected clip is kept as a 'not dumping' example for that camera for the next retrain."
 
 ### 2:15-2:30 What doesn't work yet
 
@@ -123,8 +124,8 @@ Word count of narration is about 400 words, roughly 2:40 at a steady pace. If it
 - [ ] Build the web app (`npm run build` in `web/`) and open it from the API at `http://localhost:8000/`, not the Vite dev server.
 - [ ] Enter the reviewer name once (for example "Demo reviewer") so the form doesn't appear mid-take.
 - [ ] Pre-run the worker on each staged clip in a scratch database to confirm what it does. Write down which clips hit and which miss; the script must match.
-- [ ] Fill every [TBD] in the script from `ml/results/*.json`.
-- [ ] Map tiles: open the Map tab once beforehand so OSM tiles are cached and load instantly.
+- [ ] Fill the "What doesn't work yet" [TBD] from the staged clips, and check the benchmark numbers from `ml/results/*.json`.
+- [ ] Map tiles: open the Map tab once beforehand so the map tiles are cached and load instantly.
 
 ### Screen and browser
 

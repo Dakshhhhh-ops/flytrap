@@ -1,6 +1,6 @@
 # FlyTrap
 
-Cameras already see illegal dumps the moment they happen. FlyTrap finds the dump in CCTV footage, blurs every person and vehicle in it, and puts a short clip in front of a sanitation reviewer. One click turns it into a cleanup ticket on a hotspot map.
+Cameras already see illegal dumps the moment they happen. FlyTrap finds the dump in CCTV footage, blurs the people and vehicles in it, and puts a short clip in front of a sanitation reviewer. One click turns it into a cleanup ticket on a hotspot map.
 
 Built for Arbiter Hacks V1, Theme track: Rethinking Waste.
 
@@ -16,21 +16,25 @@ Meanwhile the waste stays on the street until a resident complains. FlyTrap uses
 ## How it works
 
 1. The worker reads a video file or an RTSP stream and runs the detector, which answers two questions: was something dumped, and at what second.
-2. On an alarm, the worker cuts a clip from 10 s before to 10 s after the onset and a still of the pile. Every person and vehicle is blurred in memory before anything is encoded.
+2. On an alarm, the worker cuts a clip from 10 s before to 10 s after the onset and a still of the pile. People, vehicles and anything else that moves are blurred in memory before anything is encoded.
 3. The worker posts the clip, still and metadata to the API, which stores them as a `pending` event in SQLite.
-4. A reviewer watches the clip in the review console and approves or rejects it (keys A and R). Every decision goes into an audit log.
-5. An approved event becomes a cleanup ticket with the photo, location, size estimate and a priority (age in hours times a size weight). It shows as a pin on the hotspot map.
+4. A reviewer watches the clip in the review console and approves or rejects it (keys A and R), correcting the estimated pile size if it is wrong. Every decision goes into an audit log.
+5. An approved event becomes a cleanup ticket with the photo, location, confirmed size and a priority (age in hours times a size weight). It shows as a pin on the hotspot map.
 6. A rejected event is appended to `hard_negatives.jsonl` as a "not dumping" example for that camera, for the next retraining.
+
+The detection method is not ours: it is the action branch of [watch-the-act-iwdd](https://github.com/angadbajwa23/watch-the-act-iwdd) by Kale and Bajwa, whose full system scores higher than our version. Our work is everything around it: turning an alarm into a blurred clip, a human decision, and a cleanup ticket.
 
 Nothing is dispatched without a person approving it. See [docs/architecture.md](docs/architecture.md) and [docs/privacy.md](docs/privacy.md).
 
 ## Screenshots
 
-[TBD: review queue]
+These show the seeded demo: drawn scenes, not real footage or detections.
 
-[TBD: hotspot map with ticket pins]
+![Review queue with a blurred clip, size selector and approve and reject buttons](docs/img/queue.png)
 
-[TBD: ticket list]
+![Hotspot map of Oakland with two ticket pins](docs/img/map.png)
+
+![List of open cleanup tickets ordered by priority](docs/img/tickets.png)
 
 ## Repository layout
 
@@ -60,7 +64,7 @@ Run everything from the repository root.
 
 ```bash
 cd web && npm install && npm run build && cd ..   # builds into api/static
-python -m api.seed                                # optional: demo events from demo/*.mp4, or synthetic clips
+python -m api.seed                                # optional: demo events from demo/events/, or drawn ones
 uvicorn api.main:app --port 8000
 ```
 
@@ -81,6 +85,10 @@ python -m worker.run --camera cam-01 --source rtsp://host/stream
 python -m worker.run --camera cam-01 --source path/to/video.mp4 --predictor framediff
 ```
 
+A file does not say when it was filmed, so the worker treats it as a recording that ended when the worker started. The "dump → ticket" time is therefore real for RTSP and an assumption for files.
+
+Add `--min-confidence 0.8` for far fewer false alarms at the cost of missed dumps (see Results).
+
 If the API is unreachable after three tries, the event is saved under `worker/outbox/` (already blurred). Resend with `python -m worker.run --flush-outbox`.
 
 ### Training and benchmark
@@ -91,6 +99,7 @@ Get Mivia-IWDD-500 as described in [docs/data.md](docs/data.md) and point `MIVIA
 python -m ml.action_features              # V-JEPA 2 action scores, about 2.5 h on an RTX 4050; resumable
 python -m ml.train_flytrap --split train   # writes ml/weights/flytrap.npz
 python -m ml.bench --predictor flytrap --folds 5 --eval-test
+python -m ml.bench --predictor fixedtime --folds 5 --eval-test
 python -m ml.bench --predictor firstframe --folds 5 --eval-test
 python -m ml.bench --predictor framediff --folds 5 --eval-test
 ```
@@ -112,10 +121,14 @@ Every number here comes from `ml/bench.py` output saved in [ml/results/](ml/resu
 |---|---|---|---|---|---|---|
 | **FlyTrap** | camera-disjoint CV | 0.688 | 0.744 | **0.715** | 3.0 | 27 |
 | **FlyTrap** | test | 0.741 | 0.860 | **0.796** | 4.0 | |
+| Always alarm at the same second | camera-disjoint CV | 0.409 | 0.819 | 0.545 | 5.0 | |
+| Always alarm at the same second | test | 0.390 | 0.780 | 0.520 | 6.0 | |
 | First-frame classifier | camera-disjoint CV | 0.502 | 0.528 | 0.515 | 2.0 | 5670 |
 | First-frame classifier | test | 0.604 | 0.580 | 0.592 | 1.9 | |
 | Frame-difference baseline | camera-disjoint CV | 0.204 | 0.296 | 0.242 | 1.8 | 1670 |
 | Frame-difference baseline | test | 0.222 | 0.320 | 0.262 | 1.6 | |
+
+"Always alarm at the same second" never looks at the video; it raises an alarm on every one, at the second that scores best on the training folds. It beats our first-frame classifier in cross-validation, so it is the floor to compare with.
 
 The camera-disjoint score is the headline: no camera appears in both training and evaluation. The test split is easier, because 61 of its 100 videos come from camera sites also seen in training (counted by Kale and Bajwa). We compared three versions of the detector on the camera-disjoint folds and kept the best, so 0.715 may be slightly optimistic; nothing was tuned on the test split. Our first detector, built on object counts and motion, scored 0.475 and lost to the first-frame baseline ([results file](ml/results/flytrap-20261219-184949.json)).
 
@@ -123,15 +136,27 @@ F1 varies a lot between folds, from 0.516 to 0.864. Hardware: RTX 4050 laptop GP
 
 Kale and Bajwa's full system reports 0.808 on unseen cameras and 0.86 on this test split. We use only its action branch, so ours is simpler and scores lower. The IWDD 2026 winner scored 0.57 on a private test set we do not have, so we make no comparison with it. Details in [docs/model-card.md](docs/model-card.md).
 
+### False alarms
+
+On the 200 normal videos from unseen cameras (1.52 hours), FlyTrap raises 50 alarms, or 33 per hour. Those clips were chosen because people and vehicles are active in them, so a quiet street should give fewer, but we have not measured one. `--min-confidence` trades missed dumps for fewer false alarms (camera-disjoint CV):
+
+| `--min-confidence` | False alarms per hour | Recall | Precision | F1 |
+|---|---|---|---|---|
+| 0 (default) | 33 | 0.74 | 0.69 | 0.715 |
+| 0.5 | 24 | 0.66 | 0.72 | 0.688 |
+| 0.7 | 9 | 0.45 | 0.77 | 0.565 |
+| 0.8 | 3 | 0.39 | 0.83 | 0.527 |
+
 ## Limitations
 
-- False alarms are the main weakness: on unseen cameras, 50 of 200 normal videos raised one. That is why a person reviews every clip.
+- False alarms are the main weakness (above). That is why a person reviews every clip.
 - A stronger first-frame classifier than ours (SigLIP2, Kale and Bajwa) reports 0.687 on unseen cameras, so FlyTrap's 0.715 is a clear win over our baseline but a narrow one over theirs.
 - The detector is trained on 400 videos from one dataset. How it does on new cameras, at night, in rain, or with dumps hidden behind parked cars is not established beyond the camera-disjoint folds.
-- Blurring depends on a COCO person and vehicle detector. A person it misses is not blurred; the reviewer should reject any clip where that happens.
-- The size estimate is an area-fraction rule with thresholds set by eye.
+- Blurring is not complete. A person or vehicle that stands still and is never recognised stays visible: in one night test video, a parked delivery scooter was not blurred. The reviewer should reject any clip that shows someone identifiable. Blurring can also cover waste lying next to a person or vehicle.
+- The automatic size is a rough guess from the box around the pile, and the box can be wrong: in one test video it sat on treetops next to a large pile. The reviewer confirms or corrects the size, because it sets the ticket's priority.
 - The review console has no login. The API can require a shared token (`FLYTRAP_REVIEWER_TOKEN`), but the reviewer name is typed in, so the audit log records who claimed to act, not an authenticated identity. Put it behind your own authentication before real use.
 - SQLite and local files suit one site. A city-wide deployment would need a shared database and object storage.
+- Live RTSP mode is tested with a simulated stream, not a real camera. On an RTX 4050 laptop, checking a 40 s window took 26 s from scratch; later windows reuse the seconds already scored, which took 15 s in a test that included an alarm. Slower machines will skip parts of the stream, and the worker prints a warning when that happens.
 - In RTSP mode the predictor reads a 40 s raw window from a temporary file that is deleted after each call. See [docs/privacy.md](docs/privacy.md).
 
 ## Data and citation

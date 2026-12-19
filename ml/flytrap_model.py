@@ -113,6 +113,7 @@ class FlyTrapPredictor:
         self.use_yolo, self.cache = use_yolo, cache
         self.act = self.when = self.kind = None  # linear heads (weights, bias); kind > 0 means static
         self.threshold, self.platt = 0.0, (1.0, 0.0)
+        self.window = ()  # action scores of the last live window
 
     def fit(self, videos):
         videos = [v for v in videos if not (v.label and v.onset_sec is None)]
@@ -135,8 +136,16 @@ class FlyTrapPredictor:
         y = [s for _, s in typed]
         self.kind = _linear(np.array([f for f, _ in typed]), y, 0.001) if len(set(y)) == 2 else None
 
+    def predict_window(self, video_path, shift):
+        """Live use: predict() for a window that starts `shift` whole seconds after the last one (None: unrelated)."""
+        known = self.window if shift is not None else ()
+        self.window = action_features._extract(video_path, known, shift or 0)
+        return self._decide(video_path, self.window.astype(np.float32))
+
     def predict(self, video_path):
-        a = action_features.extract(video_path, cache=self.cache)
+        return self._decide(video_path, action_features.extract(video_path, cache=self.cache))
+
+    def _decide(self, video_path, a):
         score = _act_score(a, self.act)
         if score < self.threshold:
             return []

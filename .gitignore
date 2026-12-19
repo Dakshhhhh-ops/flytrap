@@ -1,6 +1,8 @@
 # dataset and generated media never go in the repo
 data/
 *.mp4
+# except the team's own blurred demo events, which the deployed console is seeded with
+!demo/events/*/clip.mp4
 *.avi
 *.mkv
 *.pt

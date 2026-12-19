@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ago, api, byPriority, newestFirst, priorityLevel, type Event, type RejectReason, type Stats, type Ticket } from './api'
+import { ago, api, byPriority, newestFirst, priorityLevel, type Event, type RejectReason, type Size, type Stats, type Ticket } from './api'
 import MapView from './MapView'
 
 type Tab = 'queue' | 'map' | 'tickets'
@@ -15,6 +15,7 @@ export default function App() {
   const [toasts, setToasts] = useState<Toast[]>([])
   const [reviewer, setReviewer] = useState(() => localStorage.getItem('flytrap.reviewer') ?? '')
   const [idx, setIdx] = useState(0)
+  const [sizes, setSizes] = useState<Record<string, Size>>({}) // corrections to the automatic size, by event
 
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random()
@@ -47,14 +48,14 @@ export default function App() {
       setEvents((l) => l && l.filter((e) => e.id !== ev.id)) // optimistic
       try {
         if (reason) await api.reject(ev.id, reviewer, reason)
-        else await api.approve(ev.id, reviewer)
+        else await api.approve(ev.id, reviewer, sizes[ev.id] ?? ev.size_estimate)
         toast(reason ? `Rejected (${reason.replace('_', ' ')}): ${ev.camera_name}` : `Approved, ticket created: ${ev.camera_name}`)
       } catch (e) {
         setEvents((l) => (l && !l.some((x) => x.id === ev.id) ? [...l, ev].sort(newestFirst) : l))
         toast(`Could not save decision for ${ev.camera_name}: ${(e as Error).message}`)
       }
     },
-    [reviewer, toast],
+    [reviewer, sizes, toast],
   )
 
   useEffect(() => {
@@ -104,7 +105,8 @@ export default function App() {
               <p className="keys">Keys: <kbd>A</kbd> approve · <kbd>R</kbd> reject (not dumping) · <kbd>J</kbd>/<kbd>K</kbd> next/previous</p>
               <ol className="queue">
                 {list.map((ev, i) => (
-                  <Card key={ev.id} ev={ev} active={i === cur} onFocus={() => setIdx(i)} onDecide={decide} />
+                  <Card key={ev.id} ev={ev} active={i === cur} onFocus={() => setIdx(i)} onDecide={decide}
+                    size={sizes[ev.id] ?? ev.size_estimate} onSize={(s) => setSizes((m) => ({ ...m, [ev.id]: s }))} />
                 ))}
               </ol>
             </>
@@ -148,8 +150,8 @@ function ReviewerForm({ onSave }: { onSave: (name: string) => void }) {
   )
 }
 
-function Card({ ev, active, onFocus, onDecide }: {
-  ev: Event; active: boolean; onFocus: () => void; onDecide: (ev: Event, reason?: RejectReason) => void
+function Card({ ev, active, size, onFocus, onSize, onDecide }: {
+  ev: Event; active: boolean; size: Size; onFocus: () => void; onSize: (s: Size) => void; onDecide: (ev: Event, reason?: RejectReason) => void
 }) {
   const [reason, setReason] = useState<RejectReason>('not_dumping')
   return (
@@ -166,7 +168,16 @@ function Card({ ev, active, onFocus, onDecide }: {
         <dl>
           <div><dt>Onset</dt><dd>{fmtTime(ev.onset_ts)}</dd></div>
           <div><dt>Confidence</dt><dd>{Math.round(ev.confidence * 100)}%</dd></div>
-          <div><dt>Size</dt><dd>{ev.size_estimate}</dd></div>
+          <div>
+            <dt><label htmlFor={`s-${ev.id}`}>Size (correct if wrong)</label></dt>
+            <dd>
+              <select id={`s-${ev.id}`} value={size} onChange={(e) => onSize(e.target.value as Size)}>
+                <option value="small">Small</option>
+                <option value="medium">Medium</option>
+                <option value="large">Large</option>
+              </select>
+            </dd>
+          </div>
           <div><dt>Type</dt><dd>{ev.dump_type}</dd></div>
         </dl>
         <div className="actions">
@@ -208,7 +219,6 @@ function Tickets({ toast, reviewer }: { toast: (t: string) => void; reviewer: st
 
   if (tickets === null) return <p className="empty">{err ? 'Could not load tickets.' : 'Loading…'}</p>
   if (tickets.length === 0) return <p className="empty">No open tickets. Approve a clip in the review queue to create one.</p>
-  const max = Math.max(...tickets.map((t) => t.priority))
   return (
     <table className="tickets">
       <caption>Open cleanup tickets, highest priority first</caption>
@@ -219,7 +229,7 @@ function Tickets({ toast, reviewer }: { toast: (t: string) => void; reviewer: st
             <td><img src={t.still_url} alt={`Blurred still of dumped waste at ${t.camera_name}`} /></td>
             <td>{t.camera_name}</td>
             <td>{t.size_estimate}</td>
-            <td><span className={`badge ${priorityLevel(t.priority, max)}`}>{priorityLevel(t.priority, max)}</span> {t.priority.toFixed(1)}</td>
+            <td><span className={`badge ${priorityLevel(t.priority)}`}>{priorityLevel(t.priority)}</span> {t.priority.toFixed(1)}</td>
             <td title={fmtTime(t.created_at)}>{ago(t.created_at)}</td>
             <td><button className="secondary" disabled={!reviewer} title={reviewer ? undefined : 'Enter your name in the review queue first'} onClick={() => close(t)}>Mark cleaned up</button></td>
           </tr>

@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -23,6 +24,8 @@ MAX_WIDTH, MAX_FPS = 960, 15  # frames are shrunk as they are read: 20 s of raw 
 # shortcut: area fractions picked by eye, tune on demo footage
 SMALL_MAX, MEDIUM_MAX = 0.01, 0.05
 BLUR_CLASSES = [0, 1, 2, 3, 5, 7]  # COCO: person, bicycle, car, motorcycle, bus, truck
+MOVE_SEC, MOVE_DIFF, MOVE_AREA = 0.4, 14, 0.002  # what changes this much within 0.4 s, and covers 0.2% of the frame
+PARKED_DIFF = 7  # mean grey-level change below which a vehicle seen earlier counts as still standing there
 YOLO_WEIGHTS = "yolo11n.pt"
 RTSP_BUFFER_SEC, RTSP_STEP_SEC, DEDUP_SEC = 40.0, 10.0, 60.0
 BLUR_CONF = 0.10  # low on purpose: an extra blur costs nothing, a missed person is a privacy leak
@@ -46,7 +49,8 @@ def yolo_detector():
 
     def detect(frame):
         r = model(frame, classes=BLUR_CLASSES, conf=BLUR_CONF, verbose=False)[0]
-        return [tuple(map(int, b)) for b in r.boxes.xyxy.tolist()]
+        # 5th value: is it a vehicle (may stand still and be missed later)
+        return [(*map(int, b), c != 0) for b, c in zip(r.boxes.xyxy.tolist(), r.boxes.cls.tolist())]
 
     return detect
 
@@ -55,7 +59,7 @@ def blur_frame(frame, boxes):
     """Pixelate then Gaussian-blur everything inside the x1,y1,x2,y2 boxes, each padded 10%."""
     h, w = frame.shape[:2]
     mask = np.zeros((h, w), bool)
-    for x1, y1, x2, y2 in boxes:
+    for x1, y1, x2, y2 in (b[:4] for b in boxes):
         px, py = int((x2 - x1) * 0.1), int((y2 - y1) * 0.1)
         mask[max(0, y1 - py):max(0, y2 + py), max(0, x1 - px):max(0, x2 + px)] = True
     if not mask.any():
@@ -101,11 +105,38 @@ def carry_boxes(per_frame, k):
             for i in range(len(per_frame))]
 
 
+def missed_boxes(frames, found, fps):
+    """Safety net for what the detector misses: moving regions, and vehicles it saw once that have not moved since."""
+    h, w = frames[0].shape[:2]
+    c = max(1, w // 120)  # work on a ~120 px wide grey copy
+    size = (max(1, w // c), max(1, h // c))
+    g = np.stack([cv2.GaussianBlur(cv2.resize(cv2.cvtColor(f, cv2.COLOR_BGR2GRAY), size, interpolation=cv2.INTER_AREA),
+                                   (3, 3), 0) for f in frames]).astype(np.int16)
+    n, k = len(g), max(1, round(MOVE_SEC * fps))
+    out = [[] for _ in frames]
+    for i in range(n):
+        near = [np.abs(g[i] - g[j]) for j in (i - k, i + k) if 0 <= j < n]
+        if not near:
+            continue
+        moving = cv2.dilate((np.minimum.reduce(near) > MOVE_DIFF).astype(np.uint8), np.ones((5, 5), np.uint8))
+        for x, y, bw, bh, area in cv2.connectedComponentsWithStats(moving)[2][1:]:
+            if area >= MOVE_AREA * moving.size:
+                out[i].append((int(x * c), int(y * c), int((x + bw) * c), int((y + bh) * c)))
+    for i, boxes in enumerate(found):
+        for b in boxes:
+            if len(b) > 4 and b[4]:
+                part = g[:, max(0, b[1] // c):b[3] // c + 1, max(0, b[0] // c):b[2] // c + 1]
+                if part.size:
+                    for j in np.flatnonzero(np.abs(part - part[i]).mean((1, 2)) < PARKED_DIFF):
+                        out[j].append(b[:4])
+    return [list(set(b)) for b in out]
+
+
 def make_media(frames, fps, onset_idx, detect):
     """frames: list of raw frames around the onset. Returns (clip_mp4_bytes, still_jpg_bytes)."""
     step = max(1, int(fps / DETECT_FPS))
     found = [detect(f) if i % step == 0 else [] for i, f in enumerate(frames)]
-    boxes = carry_boxes(found, int(CARRY_SEC * fps))
+    boxes = [a + b for a, b in zip(carry_boxes(found, int(CARRY_SEC * fps)), missed_boxes(frames, found, fps))]
     i_still = min(len(frames) - 1, onset_idx + int(POST_SEC * fps) - 1)  # pile after the dump
     ok, jpg = cv2.imencode(".jpg", blur_frame(frames[i_still], boxes[i_still]), [cv2.IMWRITE_JPEG_QUALITY, 85])
     assert ok
@@ -205,15 +236,24 @@ def handle_alarm(alarm, frames, fps, onset_idx, onset_ts, args, predictor, detec
 
 
 def process_file(args, predictor, detect, client=None):
+    started = datetime.now(timezone.utc)
     alarms = predictor.predict(args.source)
     if not alarms:
         print("no alarm")
         return None
     alarm = alarms[0]  # contract: at most one alarm per video
+    if alarm["confidence"] < args.min_confidence:
+        print(f"alarm at {alarm['onset_sec']}s dropped: confidence {alarm['confidence']:.2f} is below the minimum")
+        return None
     frames, fps, onset_idx, scale = read_window(args.source, alarm["onset_sec"])
     if alarm.get("bbox"):
         alarm = {**alarm, "bbox": [round(v * scale) for v in alarm["bbox"]]}  # in pixels of the stored clip
-    return handle_alarm(alarm, frames, fps, onset_idx, datetime.now(timezone.utc), args, predictor, detect, "file", client)
+    # a file does not say when it was filmed: treat it as a recording that ended when the worker started
+    cap = cv2.VideoCapture(args.source)
+    length = cap.get(cv2.CAP_PROP_FRAME_COUNT) / (cap.get(cv2.CAP_PROP_FPS) or 25.0)
+    cap.release()
+    onset_ts = started - timedelta(seconds=max(0.0, length - alarm["onset_sec"]))
+    return handle_alarm(alarm, frames, fps, onset_idx, onset_ts, args, predictor, detect, "file", client)
 
 
 def unlink_retry(path, tries=10):
@@ -234,24 +274,48 @@ def process_rtsp(args, predictor, detect):
     cap = cv2.VideoCapture(args.source)
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     stride = frame_stride(src_fps)
-    fps, seen = src_fps / stride, 0
+    fps = src_fps / stride
     buf = collections.deque(maxlen=int(RTSP_BUFFER_SEC * fps))
-    step, n, last_alarm = int(RTSP_STEP_SEC * fps), 0, None
+    step, n, done, last_alarm, lock = int(RTSP_STEP_SEC * fps), 0, None, None, threading.Lock()
+
+    def read():
+        """Keep reading while the detector is busy, so each window holds the newest frames."""
+        nonlocal cap, n, done
+        seen = 0
+        while True:
+            ok, f = cap.read()
+            if not ok:
+                print("stream ended or dropped; reconnecting in 5 s")
+                time.sleep(5)
+                cap = cv2.VideoCapture(args.source)
+                with lock:
+                    buf.clear()  # times in a window that spans the gap would be wrong
+                    done = None
+                continue
+            seen += 1
+            if seen % stride:
+                continue
+            f = shrink(f)
+            with lock:
+                buf.append(f)
+                n += 1
+
+    threading.Thread(target=read, daemon=True).start()
     while True:
-        ok, f = cap.read()
-        if not ok:
-            print("stream ended or dropped; reconnecting in 5 s")
-            time.sleep(5)
-            cap = cv2.VideoCapture(args.source)
+        with lock:
+            ready = len(buf) == buf.maxlen and (done is None or n - done >= step)
+            if ready:
+                # move on by whole seconds, so that scores of the previous window can be reused
+                shift = None if done is None else int((n - done) / fps)
+                end = n if shift is None else done + round(shift * fps)
+                frames = list(buf)[:len(buf) - (n - end)]
+                now = datetime.now(timezone.utc) - timedelta(seconds=(n - end) / fps)
+                if shift and shift > RTSP_BUFFER_SEC - POST_SEC:
+                    print(f"WARNING: detector is too slow for this stream, {shift} s since the last window")
+                done = end
+        if not ready:
+            time.sleep(0.1)
             continue
-        seen += 1
-        if seen % stride:
-            continue
-        buf.append(shrink(f))
-        n += 1
-        if len(buf) < buf.maxlen or n % step:
-            continue
-        frames, now = list(buf), datetime.now(timezone.utc)
         # predictor takes a path: raw window lives in a temp file only for this call
         fd, tmp = tempfile.mkstemp(suffix=".mp4", dir=RAW_TMP)
         os.close(fd)
@@ -261,10 +325,11 @@ def process_rtsp(args, predictor, detect):
             for fr in frames:
                 vw.write(fr)
             vw.release()
-            alarms = predictor.predict(tmp)
+            live = getattr(predictor, "predict_window", None)
+            alarms = live(tmp, shift) if live else predictor.predict(tmp)
         finally:
             unlink_retry(tmp)
-        if not alarms:
+        if not alarms or alarms[0]["confidence"] < args.min_confidence:
             continue
         alarm = alarms[0]
         onset_idx = int(alarm["onset_sec"] * fps)
@@ -286,6 +351,8 @@ def main(argv=None):
     p.add_argument("--api", default="http://localhost:8000")
     p.add_argument("--weights", default=None)
     p.add_argument("--predictor", choices=["flytrap", "framediff"], default="flytrap")
+    p.add_argument("--min-confidence", type=float, default=0.0,
+                   help="drop alarms below this; 0.8 gives about a tenth of the false alarms and half the dumps found")
     p.add_argument("--flush-outbox", action="store_true")
     args = p.parse_args(argv)
     if args.flush_outbox:
