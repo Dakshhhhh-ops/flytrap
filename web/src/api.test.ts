@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { api, byPriority, type Ticket } from './api'
+import { ago, api, byPriority, priorityLevel, type Ticket } from './api'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -21,4 +21,16 @@ test('non-2xx throws', async () => {
 test('tickets sort by priority desc', () => {
   const t = [{ priority: 1 }, { priority: 9 }, { priority: 4 }] as Ticket[]
   expect(t.sort(byPriority).map((x) => x.priority)).toEqual([9, 4, 1])
+})
+
+test('priority level is relative to the highest open ticket', () => {
+  expect([9, 4, 1].map((p) => priorityLevel(p, 9))).toEqual(['high', 'medium', 'low'])
+})
+
+test('ago formats minutes, hours and days', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z')
+  expect(ago('2026-12-10T11:59:50Z', now)).toBe('just now')
+  expect(ago('2026-12-10T11:15:00Z', now)).toBe('45 min ago')
+  expect(ago('2026-12-10T09:00:00Z', now)).toBe('3 h ago')
+  expect(ago('2026-12-07T12:00:00Z', now)).toBe('3 days ago')
 })

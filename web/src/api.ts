@@ -75,3 +75,16 @@ export const api = {
 
 export const byPriority = (a: Ticket, b: Ticket) => b.priority - a.priority
 export const newestFirst = (a: Event, b: Event) => b.onset_ts.localeCompare(a.onset_ts)
+
+// Shared by the tickets list and the map pins so both show the same level.
+export type Level = 'high' | 'medium' | 'low'
+export const priorityLevel = (p: number, max: number): Level =>
+  p >= max * 0.66 ? 'high' : p >= max * 0.33 ? 'medium' : 'low'
+
+export function ago(ts: string, now = Date.now()): string {
+  const m = Math.max(0, Math.round((now - new Date(ts).getTime()) / 60000))
+  if (m < 1) return 'just now'
+  if (m < 60) return `${m} min ago`
+  const h = Math.round(m / 60)
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`
+}

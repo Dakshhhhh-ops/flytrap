@@ -9,6 +9,7 @@ ultralytics
 torch
 torchvision
 scikit-learn
+psutil
 # tests
 pytest
 httpx

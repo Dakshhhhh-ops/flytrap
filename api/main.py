@@ -1,13 +1,17 @@
+import hmac
 import json
+import logging
 import os
+import shutil
 import sqlite3
 import statistics
+import subprocess
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +23,8 @@ DB = Path(os.environ.get("FLYTRAP_DB", ROOT / "flytrap.db"))
 CLIPS = Path(os.environ.get("FLYTRAP_CLIPS", ROOT / "clips"))
 MAX_CLIP = 50 * 1024 * 1024
 MAX_STILL = 5 * 1024 * 1024
+MAX_BODY = MAX_CLIP + MAX_STILL + 64 * 1024  # both files plus the meta field and multipart overhead
+log = logging.getLogger("flytrap")
 SIZE_WEIGHT = {"small": 1, "medium": 2, "large": 3}
 CAMERAS = {c["camera_id"]: c for c in json.loads((API_DIR / "cameras.json").read_text())}
 
@@ -108,7 +114,43 @@ def ticket_out(r: sqlite3.Row) -> dict:
 TICKET_SQL = """SELECT t.*, e.camera_id, e.size_estimate, e.still, e.onset_ts
                 FROM tickets t JOIN events e ON e.id = t.event_id"""
 
+_warned = set()
+
+
+def require_token(env: str):
+    """Dependency: `Authorization: Bearer $<env>`. Unset env var = local dev, allowed with one warning."""
+    def check(authorization: str = Header("")):
+        tok = os.environ.get(env, "")
+        if not tok:
+            if env not in _warned:
+                _warned.add(env)
+                log.warning("%s is not set: endpoint is open (local dev only)", env)
+            return
+        if not hmac.compare_digest(authorization.encode(), f"Bearer {tok}".encode()):
+            raise HTTPException(401, "missing or wrong token")
+    return Depends(check)
+
+
+worker_auth, reviewer_auth = require_token("FLYTRAP_WORKER_TOKEN"), require_token("FLYTRAP_REVIEWER_TOKEN")
+
+
+class BodyLimit:
+    """Refuse oversized event uploads from the Content-Length header, before the multipart parser spools them.
+    The server (h11/httptools) rejects a body longer than its Content-Length, so the header is binding."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["method"] == "POST" and scope["path"] == "/api/events":
+            cl = dict(scope["headers"]).get(b"content-length")
+            if cl is None or not cl.isdigit() or int(cl) > MAX_BODY:
+                code = 411 if cl is None else 413
+                return await PlainTextResponse("upload too large or without Content-Length", code)(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(title="FlyTrap")
+app.add_middleware(BodyLimit)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["*"], allow_headers=["*"])
 
@@ -118,7 +160,7 @@ def health():
     return {"ok": True}
 
 
-def save_upload(f: UploadFile, ctype: str, magic_ok, limit: int, ext: str) -> str:
+def read_upload(f: UploadFile, ctype: str, magic_ok, limit: int) -> bytes:
     if f.content_type != ctype:
         raise HTTPException(415, f"upload must be {ctype}")
     data = f.file.read(limit + 1)
@@ -126,20 +168,56 @@ def save_upload(f: UploadFile, ctype: str, magic_ok, limit: int, ext: str) -> st
         raise HTTPException(413, f"file larger than {limit} bytes")
     if not magic_ok(data):
         raise HTTPException(415, f"content is not {ctype}")
-    name = f"{uuid.uuid4().hex}.{ext}"  # never use the client filename
+    return data
+
+
+def probe_ok(path: Path, codec: str) -> bool:
+    """ffprobe says the file's first video stream is `codec` (h264 clip under 60 s, or mjpeg still)."""
+    if not shutil.which("ffprobe"):
+        if "ffprobe" not in _warned:
+            _warned.add("ffprobe")
+            log.warning("ffprobe not on PATH: uploads get only the magic-byte check")
+        return True
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=codec_name,width,height:format=duration", "-of", "json", str(path)],
+                           capture_output=True, timeout=10)
+        info = json.loads(r.stdout or b"{}")
+        st = info["streams"][0]
+    except (subprocess.TimeoutExpired, ValueError, KeyError, IndexError):
+        return False
+    dur = float(info.get("format", {}).get("duration") or 0)
+    return st.get("codec_name") == codec and 0 < st.get("width", 0) <= 4096 and 0 < st.get("height", 0) <= 4096 \
+        and (codec != "h264" or 0 < dur <= 60)
+
+
+def save_uploads(items: list[tuple[bytes, str, str]]) -> list[str]:
+    """Write (data, ext, codec) files, ffprobe each; on any failure delete all of them and 415."""
     CLIPS.mkdir(parents=True, exist_ok=True)
-    (CLIPS / name).write_bytes(data)
-    return name
+    names = []
+    try:
+        for data, ext, codec in items:
+            name = f"{uuid.uuid4().hex}.{ext}"  # never use the client filename
+            names.append(name)
+            (CLIPS / name).write_bytes(data)
+            if not probe_ok(CLIPS / name, codec):
+                raise HTTPException(415, f"{ext} upload is not a valid {codec} file")
+        return names
+    except BaseException:
+        for n in names:
+            (CLIPS / n).unlink(missing_ok=True)
+        raise
 
 
-@app.post("/api/events")
+@app.post("/api/events", dependencies=[worker_auth])
 def create_event(meta: str = Form(...), clip: UploadFile = File(...), still: UploadFile = File(...)):
     try:
         m = Meta.model_validate_json(meta)
     except ValidationError as e:
         raise HTTPException(422, json.loads(e.json()))
-    clip_name = save_upload(clip, "video/mp4", lambda b: b[4:8] == b"ftyp", MAX_CLIP, "mp4")
-    still_name = save_upload(still, "image/jpeg", lambda b: b[:3] == b"\xff\xd8\xff", MAX_STILL, "jpg")
+    clip_b = read_upload(clip, "video/mp4", lambda b: b[4:8] == b"ftyp", MAX_CLIP)
+    still_b = read_upload(still, "image/jpeg", lambda b: b[:3] == b"\xff\xd8\xff", MAX_STILL)
+    clip_name, still_name = save_uploads([(clip_b, "mp4", "h264"), (still_b, "jpg", "mjpeg")])
     eid = uuid.uuid4().hex
     con = db()
     with con:
@@ -171,31 +249,34 @@ def get_event(eid: str):
     return event_out(get_row(eid))
 
 
-def review(eid: str, status: str, who: str, reason: Optional[str], note: str) -> str:
-    if get_row(eid)["status"] != "pending":
-        raise HTTPException(409, "event already reviewed")
+def review(eid: str, status: str, who: str, reason: Optional[str], note: str, ticket: Optional[str] = None) -> str:
+    """Atomic: only a still-pending event changes; status, audit row and ticket commit together."""
+    get_row(eid)  # 404 if unknown
     ts = now()
     con = db()
-    with con:
-        con.execute("UPDATE events SET status = ?, reviewed_at = ? WHERE id = ?", (status, ts, eid))
-        con.execute("INSERT INTO audit_log (who, what, event_id, reason, note, at) VALUES (?,?,?,?,?,?)",
-                    (who, status, eid, reason, note, ts))
-    con.close()
+    try:
+        with con:
+            n = con.execute("UPDATE events SET status = ?, reviewed_at = ? WHERE id = ? AND status = 'pending'",
+                            (status, ts, eid)).rowcount
+            if not n:
+                raise HTTPException(409, "event already reviewed")
+            con.execute("INSERT INTO audit_log (who, what, event_id, reason, note, at) VALUES (?,?,?,?,?,?)",
+                        (who, status, eid, reason, note, ts))
+            if ticket:
+                con.execute("INSERT INTO tickets VALUES (?,?,?,?,?)", (ticket, eid, "open", ts, None))
+    finally:
+        con.close()
     return ts
 
 
-@app.post("/api/events/{eid}/approve")
+@app.post("/api/events/{eid}/approve", dependencies=[reviewer_auth])
 def approve(eid: str, body: Approve):
-    ts = review(eid, "approved", body.reviewer, None, body.note)
     tid = uuid.uuid4().hex
-    con = db()
-    with con:
-        con.execute("INSERT INTO tickets VALUES (?,?,?,?,?)", (tid, eid, "open", ts, None))
-    con.close()
+    review(eid, "approved", body.reviewer, None, body.note, ticket=tid)
     return ticket_out(query(TICKET_SQL + " WHERE t.id = ?", (tid,))[0])
 
 
-@app.post("/api/events/{eid}/reject")
+@app.post("/api/events/{eid}/reject", dependencies=[reviewer_auth])
 def reject(eid: str, body: Reject):
     ts = review(eid, "rejected", body.reviewer, body.reason, body.note)
     r = get_row(eid)
@@ -214,13 +295,25 @@ def list_tickets(status: Optional[Literal["open", "closed"]] = None):
     return sorted((ticket_out(r) for r in query(sql, args)), key=lambda t: -t["priority"])
 
 
-@app.post("/api/tickets/{tid}/close")
-def close_ticket(tid: str):
+class Close(BaseModel):
+    reviewer: str = Field(default="unknown", min_length=1, max_length=100)
+    note: str = Field(default="", max_length=2000)
+
+
+@app.post("/api/tickets/{tid}/close", dependencies=[reviewer_auth])
+def close_ticket(tid: str, body: Optional[Close] = None):
+    body, ts = body or Close(), now()
     con = db()
-    with con:
-        n = con.execute("UPDATE tickets SET status = 'closed', closed_at = ? WHERE id = ? AND status = 'open'",
-                        (now(), tid)).rowcount
-    con.close()
+    try:
+        with con:
+            row = con.execute("SELECT event_id FROM tickets WHERE id = ? AND status = 'open'", (tid,)).fetchone()
+            n = con.execute("UPDATE tickets SET status = 'closed', closed_at = ? WHERE id = ? AND status = 'open'",
+                            (ts, tid)).rowcount
+            if n:
+                con.execute("INSERT INTO audit_log (who, what, event_id, reason, note, at) VALUES (?,?,?,?,?,?)",
+                            (body.reviewer, "ticket_closed", row["event_id"], tid, body.note, ts))
+    finally:
+        con.close()
     if not n:
         raise HTTPException(404, "open ticket not found")
     return ticket_out(query(TICKET_SQL + " WHERE t.id = ?", (tid,))[0])
@@ -257,7 +350,7 @@ def clip_file(name: str):
     p = CLIPS / name
     if Path(name).name != name or not p.is_file():
         raise HTTPException(404, "not found")
-    return FileResponse(p)
+    return FileResponse(p, headers={"X-Content-Type-Options": "nosniff"})
 
 
 if (API_DIR / "static" / "index.html").is_file():

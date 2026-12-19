@@ -24,6 +24,10 @@ SMALL_MAX, MEDIUM_MAX = 0.01, 0.05
 BLUR_CLASSES = [0, 1, 2, 3, 5, 7]  # COCO: person, bicycle, car, motorcycle, bus, truck
 YOLO_WEIGHTS = "yolo11n.pt"
 RTSP_BUFFER_SEC, RTSP_STEP_SEC, DEDUP_SEC = 40.0, 10.0, 60.0
+BLUR_CONF = 0.10  # low on purpose: an extra blur costs nothing, a missed person is a privacy leak
+CARRY_SEC = 0.5  # each box also blurs this many seconds before and after, covering one-frame misses
+# raw RTSP windows go here (outside OneDrive/%TEMP% sync), wiped at start so a crash leaves nothing behind
+RAW_TMP = Path(os.environ.get("FLYTRAP_TMP", "C:/dev/flytrap-tmp" if os.name == "nt" else "/tmp/flytrap-tmp"))
 
 
 def size_estimate(bbox, frame_w, frame_h):
@@ -39,7 +43,7 @@ def yolo_detector():
     model = YOLO(YOLO_WEIGHTS)
 
     def detect(frame):
-        r = model(frame, classes=BLUR_CLASSES, conf=0.25, verbose=False)[0]
+        r = model(frame, classes=BLUR_CLASSES, conf=BLUR_CONF, verbose=False)[0]
         return [tuple(map(int, b)) for b in r.boxes.xyxy.tolist()]
 
     return detect
@@ -74,12 +78,19 @@ def encode_h264(frames, fps):
         subprocess.run(cmd, input=b"".join(f.tobytes() for f in frames), check=True)
         return Path(out).read_bytes()
     finally:
-        os.remove(out)
+        unlink_retry(out)
+
+
+def carry_boxes(per_frame, k):
+    """Union of boxes from frames i-k..i+k for each frame i."""
+    return [[b for j in range(max(0, i - k), min(len(per_frame), i + k + 1)) for b in per_frame[j]]
+            for i in range(len(per_frame))]
 
 
 def make_media(frames, fps, onset_idx, detect):
     """frames: list of raw frames around the onset. Returns (clip_mp4_bytes, still_jpg_bytes)."""
-    blurred = [blur_frame(f, detect(f)) for f in frames]
+    boxes = carry_boxes([detect(f) for f in frames], int(CARRY_SEC * fps))
+    blurred = [blur_frame(f, b) for f, b in zip(frames, boxes)]
     still = blurred[min(len(blurred) - 1, onset_idx + int(POST_SEC * fps) - 1)]  # pile after the dump
     ok, jpg = cv2.imencode(".jpg", still, [cv2.IMWRITE_JPEG_QUALITY, 85])
     assert ok
@@ -121,10 +132,13 @@ def build_meta(camera_id, alarm, onset_ts, frame_w, frame_h, source, model):
 def post_event(api, meta, clip, still, client=None, retries=3):
     """POST multipart event; on final failure save to the outbox. Returns event id or None."""
     client = client or httpx.Client(timeout=60)
+    tok = os.environ.get("FLYTRAP_WORKER_TOKEN")
+    headers = {"Authorization": f"Bearer {tok}"} if tok else {}
     files = {"clip": ("clip.mp4", clip, "video/mp4"), "still": ("still.jpg", still, "image/jpeg")}
     for attempt in range(retries):
         try:
-            r = client.post(f"{api.rstrip('/')}/api/events", data={"meta": json.dumps(meta)}, files=files)
+            r = client.post(f"{api.rstrip('/')}/api/events", data={"meta": json.dumps(meta)}, files=files,
+                            headers=headers)
             r.raise_for_status()
             return r.json()["id"]
         except (httpx.HTTPError, KeyError, ValueError) as e:
@@ -179,7 +193,21 @@ def process_file(args, predictor, detect, client=None):
     return handle_alarm(alarm, frames, fps, onset_idx, datetime.now(timezone.utc), args, predictor, detect, "file", client)
 
 
+def unlink_retry(path, tries=10):
+    """Windows keeps a file locked while any VideoCapture holds it; retry briefly instead of leaking it."""
+    for _ in range(tries):
+        try:
+            Path(path).unlink(missing_ok=True)
+            return
+        except PermissionError:
+            time.sleep(0.2)
+    print(f"WARNING: could not delete raw temp file {path}")
+
+
 def process_rtsp(args, predictor, detect):
+    RAW_TMP.mkdir(parents=True, exist_ok=True)
+    for old in RAW_TMP.glob("*.mp4"):  # leftovers from a crash hold raw footage
+        unlink_retry(old)
     cap = cv2.VideoCapture(args.source)
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     buf = collections.deque(maxlen=int(RTSP_BUFFER_SEC * fps))
@@ -197,7 +225,7 @@ def process_rtsp(args, predictor, detect):
             continue
         frames, now = list(buf), datetime.now(timezone.utc)
         # predictor takes a path: raw window lives in a temp file only for this call
-        fd, tmp = tempfile.mkstemp(suffix=".mp4")
+        fd, tmp = tempfile.mkstemp(suffix=".mp4", dir=RAW_TMP)
         os.close(fd)
         try:
             h, w = frames[0].shape[:2]
@@ -207,7 +235,7 @@ def process_rtsp(args, predictor, detect):
             vw.release()
             alarms = predictor.predict(tmp)
         finally:
-            os.remove(tmp)
+            unlink_retry(tmp)
         if not alarms:
             continue
         alarm = alarms[0]

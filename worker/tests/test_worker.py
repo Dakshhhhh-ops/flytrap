@@ -109,3 +109,16 @@ def test_size_estimate():
     assert run.size_estimate([0, 0, 5, 5], 100, 100) == "small"
     assert run.size_estimate([0, 0, 50, 50], 100, 100) == "large"
     assert run.size_estimate(None, 100, 100) == "medium"
+
+
+def test_carry_boxes_covers_missed_frames():
+    per = [[], [(1, 1, 2, 2)], [], [], []]
+    assert run.carry_boxes(per, 1) == [[(1, 1, 2, 2)], [(1, 1, 2, 2)], [(1, 1, 2, 2)], [], []]
+
+
+def test_post_sends_worker_token(monkeypatch):
+    monkeypatch.setenv("FLYTRAP_WORKER_TOKEN", "w1")
+    seen = []
+    ok = httpx.Client(transport=httpx.MockTransport(
+        lambda r: seen.append(r.headers.get("authorization")) or httpx.Response(200, json={"id": "e"})))
+    assert run.post_event("http://api.test", {}, b"mp4", b"jpg", ok) == "e" and seen == ["Bearer w1"]

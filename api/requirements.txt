@@ -1,0 +1,6 @@
+# API only (deploy image). The worker and ml need the full ../requirements.txt.
+fastapi
+uvicorn
+python-multipart
+pydantic
+httpx  # api.seed posts through fastapi's TestClient

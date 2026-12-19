@@ -1,5 +1,7 @@
 import json
+import subprocess
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -9,12 +11,23 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from api import main  # noqa: E402
 
-MP4 = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 64
-JPG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+
+def _ffmpeg(args, ext):
+    out = Path(tempfile.mkdtemp()) / f"x.{ext}"
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=5", *args,
+                    str(out)], check=True)
+    return out.read_bytes()
+
+
+MP4 = _ffmpeg(["-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p"], "mp4")  # real H.264: the API ffprobes uploads
+JPG = _ffmpeg(["-frames:v", "1"], "jpg")
+FAKE_MP4 = b"\x00\x00\x00\x18ftypisom" + b"\x00" * 64  # right magic bytes, not a video
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    monkeypatch.delenv("FLYTRAP_WORKER_TOKEN", raising=False)
+    monkeypatch.delenv("FLYTRAP_REVIEWER_TOKEN", raising=False)
     monkeypatch.setattr(main, "DB", tmp_path / "t.db")
     monkeypatch.setattr(main, "CLIPS", tmp_path / "clips")
     return TestClient(main.app)
@@ -69,8 +82,10 @@ def test_invalid_uploads_rejected(client):
     assert client.post("/api/events", data={"meta": "not json"},
                        files={"clip": ("c.mp4", MP4, "video/mp4"), "still": ("s.jpg", JPG, "image/jpeg")}).status_code == 422
     assert post(client, meta(), clip=("c.mp4", b"hello", "video/mp4")).status_code == 415
+    assert post(client, meta(), clip=("c.mp4", FAKE_MP4, "video/mp4")).status_code == 415  # ffprobe check
     assert post(client, meta(), still=("s.png", JPG, "image/png")).status_code == 415
     assert client.get("/api/events").json() == []
+    assert list(main.CLIPS.glob("*")) == []  # a rejected upload leaves no orphan file
     assert client.get("/clips/..%2Ft.db").status_code == 404
 
 
@@ -83,3 +98,49 @@ def test_hotspots(client):
     assert h["cam-02"]["approved_count"] == 1 and h["cam-02"]["open_tickets"] == 1
     assert h["cam-02"]["last_event_ts"] is not None
     assert h["cam-01"]["approved_count"] == 0 and h["cam-01"]["last_event_ts"] is None
+
+
+def test_tokens(client, monkeypatch):
+    monkeypatch.setenv("FLYTRAP_WORKER_TOKEN", "w1")
+    monkeypatch.setenv("FLYTRAP_REVIEWER_TOKEN", "r1")
+    assert post(client, meta()).status_code == 401
+    files = {"clip": ("c.mp4", MP4, "video/mp4"), "still": ("s.jpg", JPG, "image/jpeg")}
+    eid = client.post("/api/events", data={"meta": json.dumps(meta())}, files=files,
+                      headers={"Authorization": "Bearer w1"}).json()["id"]
+    body, rev = {"reviewer": "ana"}, {"Authorization": "Bearer r1"}
+    assert client.post(f"/api/events/{eid}/approve", json=body, headers={"Authorization": "Bearer w1"}).status_code == 401
+    assert client.post(f"/api/events/{eid}/reject", json={**body, "reason": "other"}).status_code == 401
+    t = client.post(f"/api/events/{eid}/approve", json=body, headers=rev).json()
+    assert client.post(f"/api/tickets/{t['id']}/close").status_code == 401
+    assert client.post(f"/api/tickets/{t['id']}/close", headers=rev).status_code == 200
+
+
+def test_body_limit_before_parsing(client):
+    big = b"\x00" * (main.MAX_BODY + 1)
+    r = client.post("/api/events", content=big, headers={"Content-Type": "multipart/form-data; boundary=x"})
+    assert r.status_code == 413
+    assert not main.CLIPS.exists() or list(main.CLIPS.glob("*")) == []
+
+
+def test_review_is_atomic_and_close_is_audited(client, monkeypatch):
+    eid = post(client, meta()).json()["id"]
+    real_get_row = main.get_row
+
+    def racing_get_row(e):  # a second reviewer decides between our status read and our update
+        r = real_get_row(e)
+        con = main.db()
+        with con:
+            con.execute("UPDATE events SET status = 'rejected' WHERE id = ?", (e,))
+        con.close()
+        return r
+
+    monkeypatch.setattr(main, "get_row", racing_get_row)
+    assert client.post(f"/api/events/{eid}/approve", json={"reviewer": "ana"}).status_code == 409
+    monkeypatch.setattr(main, "get_row", real_get_row)
+    assert client.get("/api/tickets").json() == [] and main.query("SELECT * FROM audit_log") == []
+
+    eid2 = post(client, meta()).json()["id"]
+    t = client.post(f"/api/events/{eid2}/approve", json={"reviewer": "ana"}).json()
+    assert client.post(f"/api/tickets/{t['id']}/close", json={"reviewer": "cy"}).status_code == 200
+    audit = [tuple(a) for a in main.query("SELECT who, what, event_id FROM audit_log ORDER BY id")]
+    assert audit == [("ana", "approved", eid2), ("cy", "ticket_closed", eid2)]

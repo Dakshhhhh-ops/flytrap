@@ -1,0 +1,19 @@
+.git
+**/__pycache__
+**/node_modules
+web/dist
+api/static
+api/tests
+ml
+worker
+data
+runs
+clips
+*.db
+*.pt
+*.onnx
+hard_negatives.jsonl
+.env
+.venv
+# demo/ is kept on purpose: demo/events/ is baked into the image
+demo/*.mp4
