@@ -19,6 +19,7 @@ import numpy as np
 
 OUTBOX = Path(__file__).parent / "outbox"
 PRE_SEC, POST_SEC = 10.0, 10.0
+MAX_WIDTH, MAX_FPS = 960, 15  # frames are shrunk as they are read: 20 s of raw 1080p would fill several GB of RAM
 # shortcut: area fractions picked by eye, tune on demo footage
 SMALL_MAX, MEDIUM_MAX = 0.01, 0.05
 BLUR_CLASSES = [0, 1, 2, 3, 5, 7]  # COCO: person, bicycle, car, motorcycle, bus, truck
@@ -65,9 +66,18 @@ def blur_frame(frame, boxes):
     return np.where(mask[..., None], soft, frame)
 
 
-def encode_h264(frames, fps):
-    """Pipe already-blurred BGR frames into ffmpeg; return browser-playable mp4 bytes."""
-    h, w = frames[0].shape[:2]
+def shrink(frame):
+    h, w = frame.shape[:2]
+    return frame if w <= MAX_WIDTH else cv2.resize(frame, (MAX_WIDTH, round(h * MAX_WIDTH / w)), interpolation=cv2.INTER_AREA)
+
+
+def frame_stride(fps):
+    """Keep every n-th frame so that at most about MAX_FPS remain."""
+    return max(1, round(fps / MAX_FPS))
+
+
+def encode_h264(frames, fps, w, h):
+    """Stream already-blurred BGR frames (any iterable) into ffmpeg; return browser-playable mp4 bytes."""
     fd, out = tempfile.mkstemp(suffix=".mp4")
     os.close(fd)
     try:
@@ -75,7 +85,11 @@ def encode_h264(frames, fps):
                "-s", f"{w}x{h}", "-r", f"{fps:.3f}", "-i", "-",
                "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast",
                "-pix_fmt", "yuv420p", "-movflags", "+faststart", out]
-        subprocess.run(cmd, input=b"".join(f.tobytes() for f in frames), check=True)
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE) as ff:
+            for f in frames:
+                ff.stdin.write(f.tobytes())
+        if ff.returncode:
+            raise RuntimeError(f"ffmpeg failed with code {ff.returncode}")
         return Path(out).read_bytes()
     finally:
         unlink_retry(out)
@@ -92,29 +106,34 @@ def make_media(frames, fps, onset_idx, detect):
     step = max(1, int(fps / DETECT_FPS))
     found = [detect(f) if i % step == 0 else [] for i, f in enumerate(frames)]
     boxes = carry_boxes(found, int(CARRY_SEC * fps))
-    blurred = [blur_frame(f, b) for f, b in zip(frames, boxes)]
-    still = blurred[min(len(blurred) - 1, onset_idx + int(POST_SEC * fps) - 1)]  # pile after the dump
-    ok, jpg = cv2.imencode(".jpg", still, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    i_still = min(len(frames) - 1, onset_idx + int(POST_SEC * fps) - 1)  # pile after the dump
+    ok, jpg = cv2.imencode(".jpg", blur_frame(frames[i_still], boxes[i_still]), [cv2.IMWRITE_JPEG_QUALITY, 85])
     assert ok
-    return encode_h264(blurred, fps), jpg.tobytes()
+    h, w = frames[0].shape[:2]
+    return encode_h264((blur_frame(f, b) for f, b in zip(frames, boxes)), fps, w, h), jpg.tobytes()
 
 
 def read_window(path, onset_sec):
-    """Read raw frames onset-10s..onset+10s from a file. Returns (frames, fps, onset_idx)."""
+    """Read raw, shrunk frames onset-10s..onset+10s from a file. Returns (frames, fps, onset_idx, scale)."""
     cap = cv2.VideoCapture(path)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-    start = max(0, int((onset_sec - PRE_SEC) * fps))
+    src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    stride, width = frame_stride(src_fps), cap.get(cv2.CAP_PROP_FRAME_WIDTH)
+    start = max(0, int((onset_sec - PRE_SEC) * src_fps))
     cap.set(cv2.CAP_PROP_POS_FRAMES, start)
     frames = []
-    for _ in range(int((PRE_SEC + POST_SEC) * fps)):
-        ok, f = cap.read()
+    for i in range(int((PRE_SEC + POST_SEC) * src_fps)):
+        if not cap.grab():
+            break
+        if i % stride:
+            continue
+        ok, f = cap.retrieve()
         if not ok:
             break
-        frames.append(f)
+        frames.append(shrink(f))
     cap.release()
     if not frames:
         raise ValueError(f"no frames read from {path} at {onset_sec}s")
-    return frames, fps, int(onset_sec * fps) - start
+    return frames, src_fps / stride, (int(onset_sec * src_fps) - start) // stride, frames[0].shape[1] / width
 
 
 def build_meta(camera_id, alarm, onset_ts, frame_w, frame_h, source, model):
@@ -191,7 +210,9 @@ def process_file(args, predictor, detect, client=None):
         print("no alarm")
         return None
     alarm = alarms[0]  # contract: at most one alarm per video
-    frames, fps, onset_idx = read_window(args.source, alarm["onset_sec"])
+    frames, fps, onset_idx, scale = read_window(args.source, alarm["onset_sec"])
+    if alarm.get("bbox"):
+        alarm = {**alarm, "bbox": [round(v * scale) for v in alarm["bbox"]]}  # in pixels of the stored clip
     return handle_alarm(alarm, frames, fps, onset_idx, datetime.now(timezone.utc), args, predictor, detect, "file", client)
 
 
@@ -211,7 +232,9 @@ def process_rtsp(args, predictor, detect):
     for old in RAW_TMP.glob("*.mp4"):  # leftovers from a crash hold raw footage
         unlink_retry(old)
     cap = cv2.VideoCapture(args.source)
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    stride = frame_stride(src_fps)
+    fps, seen = src_fps / stride, 0
     buf = collections.deque(maxlen=int(RTSP_BUFFER_SEC * fps))
     step, n, last_alarm = int(RTSP_STEP_SEC * fps), 0, None
     while True:
@@ -221,7 +244,10 @@ def process_rtsp(args, predictor, detect):
             time.sleep(5)
             cap = cv2.VideoCapture(args.source)
             continue
-        buf.append(f)
+        seen += 1
+        if seen % stride:
+            continue
+        buf.append(shrink(f))
         n += 1
         if len(buf) < buf.maxlen or n % step:
             continue

@@ -122,3 +122,14 @@ def test_post_sends_worker_token(monkeypatch):
     ok = httpx.Client(transport=httpx.MockTransport(
         lambda r: seen.append(r.headers.get("authorization")) or httpx.Response(200, json={"id": "e"})))
     assert run.post_event("http://api.test", {}, b"mp4", b"jpg", ok) == "e" and seen == ["Bearer w1"]
+
+
+def test_read_window_shrinks_large_fast_video(tmp_path):
+    p = str(tmp_path / "big.avi")
+    vw = cv2.VideoWriter(p, cv2.VideoWriter_fourcc(*"MJPG"), 30, (1920, 1080))
+    for i in range(90):
+        vw.write(np.full((1080, 1920, 3), i, np.uint8))
+    vw.release()
+    frames, fps, onset_idx, scale = run.read_window(p, 2.0)
+    assert (len(frames), fps, onset_idx, scale) == (45, 15.0, 30, 0.5) and frames[0].shape == (540, 960, 3)
+    assert abs(int(frames[onset_idx][0, 0, 0]) - 60) <= 2  # still the frame at 2 s
