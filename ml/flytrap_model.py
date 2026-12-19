@@ -1,9 +1,11 @@
 """FlyTrap detector: was something dumped, and at which second, from what people do rather than where they are.
 
-1. Act: a linear head on V-JEPA 2 action scores rates every 4 s clip; the video score is the best smoothed clip.
+1. Act: a linear head on V-JEPA 2 action scores rates every 4 s clip.
 2. When: a second linear head scores "the dump starts here"; we answer the second whose contest window
    [g-3, g+10] holds the most onset probability.
-3. Pile: only when an alarm fires, the static-blob features of ft_features give the box of what was left behind.
+3. Alarm: a third linear head weighs six facts about those two curves (_evidence): not only how strong the best clip
+   is, but whether it stands out from the rest of the video and agrees with the chosen second. This step is ours.
+4. Pile: only when an alarm fires, the static-blob features of ft_features give the box of what was left behind.
 
 Steps 1 and 2 follow the action branch and the window-mass decoding of watch-the-act-iwdd (MIT licence, Kale and
 Bajwa, https://github.com/angadbajwa23/watch-the-act-iwdd). We do not use their appearance detector.
@@ -16,6 +18,7 @@ from scipy.special import expit, logsumexp, ndtr
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
+from threadpoolctl import threadpool_limits
 
 from ml import action_features, ft_features
 from ml.data import probe
@@ -53,12 +56,6 @@ def _fit_act(A, videos):
     return w, b
 
 
-def _act_score(a, head):
-    s = (a @ head[0] + head[1]).max(1)
-    p = np.concatenate([s[:1], s, s[-1:]])
-    return float(((p[:-2] + p[1:-1] + p[2:]) / 3).max())
-
-
 def _context(a):
     """Per clip: whole-frame, tile-max and tile-mean scores, and their change from the previous to the next clip."""
     f = np.concatenate([a[:, 0], a[:, 1:].max(1), a[:, 1:].mean(1)], 1)
@@ -79,6 +76,19 @@ def _when(a, head, duration):
     u = np.arange(len(s)) + 1.0  # a 4 s clip stands for an onset 1 s after its start
     t = np.arange(int(duration) + 1)[:, None]
     return float((p * (ndtr(t + 3.5 - u) - ndtr(t - 10.5 - u))).sum(1).argmax())
+
+
+def _evidence(a, act, when, duration):
+    """The chosen second, and what the alarm is decided on: peak act score, its height over the video's median, the
+    act score near the chosen second, the mean of the five best clips, and how peaked and how high the onset score is."""
+    s = (a @ act[0] + act[1]).max(1)
+    p = np.concatenate([s[:1], s, s[-1:]])
+    s = (p[:-2] + p[1:-1] + p[2:]) / 3
+    t = _when(a, when, duration)
+    i = min(int(t), len(s) - 1)
+    q = _context(a) @ when[0] + when[1]
+    return t, [s.max(), s.max() - np.median(s), s[max(0, i - 4):i + 3].max(), np.sort(s)[-5:].mean(),
+               np.exp(q - logsumexp(q)).max(), q.max()]
 
 
 def _hit(pred_t, g):
@@ -107,28 +117,35 @@ def _best_threshold(scores, onsets_pred, videos):
 
 
 class FlyTrapPredictor:
-    name = "flytrap-v1"
+    name = "flytrap-v2"
 
     def __init__(self, use_yolo=True, cache=True):
         self.use_yolo, self.cache = use_yolo, cache
-        self.act = self.when = self.kind = None  # linear heads (weights, bias); kind > 0 means static
+        self.act = self.when = self.alarm = self.kind = None  # linear heads (weights, bias); kind > 0 means static
         self.threshold, self.platt = 0.0, (1.0, 0.0)
         self.window = ()  # action scores of the last live window
 
+    @threadpool_limits.wrap(limits=1)  # the thread count changes the rounding, enough to move F1 by 0.02
     def fit(self, videos):
         videos = [v for v in videos if not (v.label and v.onset_sec is None)]
         A = [action_features.extract(v.path, cache=self.cache) for v in videos]
         dur = [v.n_frames / v.fps for v in videos]
         groups = np.array([v.camera_id for v in videos])
-        # threshold and confidence come from videos of cameras the heads did not see
-        score, when = np.zeros(len(videos)), np.zeros(len(videos))
-        for tr, te in GroupKFold(min(4, len(set(groups)))).split(videos, groups=groups):
+        # the alarm head, threshold and confidence come from videos of cameras the heads before them did not see
+        folds = list(GroupKFold(min(4, len(set(groups)))).split(videos, groups=groups))
+        E, when, score = np.zeros((len(videos), 6)), np.zeros(len(videos)), np.zeros(len(videos))
+        label = np.array([int(v.label) for v in videos])
+        for tr, te in folds:
             Atr, Vtr = [A[i] for i in tr], [videos[i] for i in tr]
             act, wh = _fit_act(Atr, Vtr), _fit_when(Atr, Vtr)
             for i in te:
-                score[i], when[i] = _act_score(A[i], act), _when(A[i], wh, dur[i])
+                when[i], E[i] = _evidence(A[i], act, wh, dur[i])
+        for tr, te in folds:
+            w, b = _linear(E[tr], label[tr], 0.1)
+            score[te] = E[te] @ w + b
+        self.alarm = _linear(E, label, 0.1)
         self.threshold = _best_threshold(score, when, videos)
-        cal = LogisticRegression().fit(score[:, None], [v.label for v in videos])
+        cal = LogisticRegression().fit(score[:, None], label)
         self.platt = float(cal.coef_[0, 0]), float(cal.intercept_[0])
         self.act, self.when = _fit_act(A, videos), _fit_when(A, videos)
         typed = [(_context(a)[min(int(v.onset_sec), len(a) - 1)], v.dump_type == "static")
@@ -152,11 +169,11 @@ class FlyTrapPredictor:
         return self._decide(video_path, action_features.extract(video_path, cache=self.cache))
 
     def _decide(self, video_path, a):
-        score = _act_score(a, self.act)
+        fps, n = probe(video_path)
+        t, evidence = _evidence(a, self.act, self.when, n / (fps or 25.0))
+        score = float(np.dot(evidence, self.alarm[0]) + self.alarm[1])
         if score < self.threshold:
             return []
-        fps, n = probe(video_path)
-        t = _when(a, self.when, n / (fps or 25.0))
         box = ft_features.extract(video_path, use_yolo=self.use_yolo, cache=self.cache)["bbox"]
         b = box[min(int(t) + BOX_DELAY, len(box) - 1)]
         kind = "unknown"
@@ -166,7 +183,7 @@ class FlyTrapPredictor:
                  "bbox": [int(round(v)) for v in b] if b[2] * b[3] > 0 else None, "dump_type": kind}]
 
     def save(self, weights_path=DEFAULT_WEIGHTS):
-        heads = {"act": self.act, "when": self.when, "kind": self.kind}
+        heads = {"act": self.act, "when": self.when, "alarm": self.alarm, "kind": self.kind}
         os.makedirs(os.path.dirname(os.path.abspath(weights_path)), exist_ok=True)
         np.savez(weights_path, threshold=self.threshold, platt=self.platt, version=action_features.VERSION,
                  **{k: np.append(*h) for k, h in heads.items() if h})
@@ -181,7 +198,7 @@ def load_flytrap(weights_path=DEFAULT_WEIGHTS):
         if int(d["version"]) != action_features.VERSION:
             raise ValueError(f"{weights_path} was trained on other features; retrain with ml.train_flytrap")
         m.threshold, m.platt = float(d["threshold"]), tuple(d["platt"].tolist())
-        for k in ("act", "when", "kind"):
+        for k in ("act", "when", "alarm", "kind"):
             if k in d:
                 setattr(m, k, (d[k][:-1], float(d[k][-1])))
     return m

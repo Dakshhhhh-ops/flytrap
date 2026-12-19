@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from ml import action_features, ft_features
-from ml.flytrap_model import DUMP_CLASSES, FlyTrapPredictor, load_flytrap
+from ml.flytrap_model import DUMP_CLASSES, FlyTrapPredictor, _evidence, load_flytrap
 
 
 @dataclass
@@ -82,3 +82,13 @@ def test_fit_predict_finds_onset(tmp_path, monkeypatch):
     m2 = load_flytrap(str(w))
     m2.use_yolo = False
     assert m2.cache is False and m2.predict(vids[0].path) == out
+
+
+def test_evidence_separates_one_act_from_a_busy_scene():
+    act, when = (np.array([1.0, 0.0]), 0.0), (np.r_[0, 1.0, np.zeros(10)], 0.0)
+    once, busy = np.zeros((30, 5, 2), np.float32), np.zeros((30, 5, 2), np.float32)
+    once[11:14, 0] = 5  # the act and the onset score peak together
+    busy[:, 0] = 5
+    (t, e), (_, b) = (_evidence(a, act, when, 33) for a in (once, busy))
+    assert e[0] == b[0] == 5 and e[1] == 5 and b[1] == 0  # same peak, but only one stands out
+    assert 9 <= t <= 23 and e[2] > 0 and e[4] > b[4]  # and the onset is clearer

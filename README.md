@@ -138,42 +138,47 @@ cd web && npm test
 
 ## Results
 
-Every number here comes from `ml/bench.py` output saved in [ml/results/](ml/results/). Protocol: camera-disjoint 5-fold cross-validation on the 399 usable training videos, plus the held-out test split. A detection counts if it lands between 3 s before and 10 s after the labelled onset.
+Every number here comes from `ml/bench.py` output saved in [ml/results/](ml/results/); `python -m ml.summary` prints the averages. Protocol: camera-disjoint 5-fold cross-validation on the 399 usable training videos, repeated with five different splits of the cameras (seeds 0 to 4), plus the held-out test split. A detection counts if it lands between 3 s before and 10 s after the labelled onset.
 
-| Predictor | Split | Precision | Recall | F1 | Median onset error (s) | fps |
+| Predictor | Split | Precision | Recall | F1 (range over the five splits) | Median onset error (s) | fps |
 |---|---|---|---|---|---|---|
-| **FlyTrap** | camera-disjoint CV | 0.688 | 0.744 | **0.715** | 3.0 | 27 |
-| **FlyTrap** | test | 0.741 | 0.860 | **0.796** | 4.0 | |
+| **FlyTrap** | camera-disjoint CV | 0.681 | 0.730 | **0.704** (0.695 to 0.712) | 3.0 | 30 |
+| **FlyTrap** | test | 0.774 | 0.820 | **0.796** | 4.0 | |
 | Always alarm at the same second | camera-disjoint CV | 0.409 | 0.819 | 0.545 | 5.0 | |
 | Always alarm at the same second | test | 0.390 | 0.780 | 0.520 | 6.0 | |
-| First-frame classifier | camera-disjoint CV | 0.502 | 0.528 | 0.515 | 2.0 | 5670 |
+| First-frame classifier | camera-disjoint CV | 0.502 | 0.536 | 0.518 (0.511 to 0.529) | 1.9 | 6500 |
 | First-frame classifier | test | 0.604 | 0.580 | 0.592 | 1.9 | |
-| Frame-difference baseline | camera-disjoint CV | 0.204 | 0.296 | 0.242 | 1.8 | 1670 |
+| Frame-difference baseline | camera-disjoint CV | 0.204 | 0.296 | 0.242 | 1.8 | 1700 |
 | Frame-difference baseline | test | 0.222 | 0.320 | 0.262 | 1.6 | |
 
 "Always alarm at the same second" never looks at the video; it raises an alarm on every one, at the second that scores best on the training folds. It beats our first-frame classifier in cross-validation, so it is the floor to compare with.
 
-The camera-disjoint score is the headline: no camera appears in both training and evaluation. The test split is easier, because 61 of its 100 videos come from camera sites also seen in training (counted by Kale and Bajwa). We compared three versions of the detector on the camera-disjoint folds and kept the best, so 0.715 may be slightly optimistic; nothing was tuned on the test split. Our first detector, built on object counts and motion, scored 0.475 and lost to the first-frame baseline ([results file](ml/results/flytrap-20261219-184949.json)).
+The camera-disjoint score is the headline: no camera appears in both training and evaluation. The test split is easier, because 61 of its 100 videos come from camera sites also seen in training (counted by Kale and Bajwa). We chose between versions of the detector on the camera-disjoint folds, so 0.704 may be slightly optimistic; nothing was tuned on the test split.
 
-F1 varies a lot between folds, from 0.516 to 0.864. Hardware: RTX 4050 laptop GPU (6 GB), 1.0 GB peak GPU memory. Videos were resized to at most 960 px wide before training and testing. FlyTrap's fps is measured on 5 videos, close to real time for one camera.
+How we got here: our first detector, built on object counts and motion, scored 0.475 and lost to the first-frame baseline ([results file](ml/results/flytrap-20261219-184949.json)). Scoring the action instead brought the five-split average to 0.691 ([results](ml/results/v1/)). The current version adds a second step that checks whether the act stands out from the rest of the video and agrees with the chosen second. That gives 0.704, and at about 28 false alarms per 200 normal videos it finds 63% of dumps instead of 56%. An earlier version of this page quoted 0.715, from a single split; rerunning that code gave up to 0.734, depending on the number of CPU threads. Training now uses one thread and we report the average.
+
+F1 varies a lot between single folds, from 0.407 to 0.874. Hardware: RTX 4050 laptop GPU (6 GB), 1.0 GB peak GPU memory. Videos were resized to at most 960 px wide before training and testing. FlyTrap's fps is measured on 5 videos per split (20 to 39), close to real time for one camera.
 
 Kale and Bajwa's full system reports 0.808 on unseen cameras and 0.86 on this test split. We use only its action branch, so ours is simpler and scores lower. The IWDD 2026 winner scored 0.57 on a private test set we do not have, so we make no comparison with it. Details in [docs/model-card.md](docs/model-card.md).
 
 ### False alarms
 
-On the 200 normal videos from unseen cameras (1.52 hours), FlyTrap raises 50 alarms, or 33 per hour. Those clips were chosen because people and vehicles are active in them, so a quiet street should give fewer, but we have not measured one. `--min-confidence` trades missed dumps for fewer false alarms (camera-disjoint CV):
+On the 200 normal videos from unseen cameras (1.52 hours), FlyTrap raises 55 alarms on average, or 36 per hour. Those clips were chosen because people and vehicles are active in them, so a quiet street should give fewer, but we have not measured one. `--min-confidence` trades missed dumps for fewer false alarms (average of the five splits):
 
 | `--min-confidence` | False alarms per hour | Recall | Precision | F1 |
 |---|---|---|---|---|
-| 0 (default) | 33 | 0.74 | 0.69 | 0.715 |
-| 0.5 | 24 | 0.66 | 0.72 | 0.688 |
-| 0.7 | 9 | 0.45 | 0.77 | 0.565 |
-| 0.8 | 3 | 0.39 | 0.83 | 0.527 |
+| 0 (default) | 36 | 0.73 | 0.68 | 0.704 |
+| 0.5 | 26 | 0.68 | 0.73 | 0.701 |
+| 0.6 | 18 | 0.63 | 0.76 | 0.692 |
+| 0.7 | 11 | 0.55 | 0.81 | 0.657 |
+| 0.8 | 5 | 0.43 | 0.85 | 0.571 |
+
+For a busy street we would start at 0.6: half the false alarms for almost the same F1.
 
 ## Limitations
 
 - False alarms are the main weakness (above). That is why a person reviews every clip.
-- A stronger first-frame classifier than ours (SigLIP2, Kale and Bajwa) reports 0.687 on unseen cameras, so FlyTrap's 0.715 is a clear win over our baseline but a narrow one over theirs.
+- A stronger first-frame classifier than ours (SigLIP2, Kale and Bajwa) reports 0.687 on unseen cameras, so FlyTrap's 0.704 is a clear win over our baseline but a very narrow one over theirs.
 - The detector is trained on 400 videos from one dataset. How it does on new cameras, at night, in rain, or with dumps hidden behind parked cars is not established beyond the camera-disjoint folds.
 - Blurring is not complete. A person or vehicle that stands still and is never recognised stays visible: in one night test video, a parked delivery scooter was not blurred. The reviewer should reject any clip that shows someone identifiable. Blurring can also cover waste lying next to a person or vehicle.
 - The automatic size is a rough guess from the box around the pile, and the box can be wrong: in one test video it sat on treetops next to a large pile. The reviewer confirms or corrects the size, because it sets the ticket's priority.
