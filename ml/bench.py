@@ -53,15 +53,20 @@ def measure_speed(pred, videos):
     """fps = video frames processed per wall-clock second of predict(), with feature caches cleared."""
     import ml.baselines as b
     b.resnet_embedding.cache_clear()
-    ft = sys.modules.get("ml.ft_features")
-    if ft is not None:
-        ft.CACHE_DIR = tempfile.mkdtemp(prefix="flytrap-speed-")
+    caches = [(m, m.CACHE_DIR) for n in ("ml.ft_features", "ml.action_features") if (m := sys.modules.get(n))]
     frames, sec = 0, 0.0
-    for v in videos:
-        t = time.perf_counter()
-        pred.predict(v.path)
-        sec += time.perf_counter() - t
-        frames += v.n_frames
+    with tempfile.TemporaryDirectory(prefix="flytrap-speed-") as tmp:
+        try:
+            for m, _ in caches:
+                m.CACHE_DIR = tmp
+            for v in videos:
+                t = time.perf_counter()
+                pred.predict(v.path)
+                sec += time.perf_counter() - t
+                frames += v.n_frames
+        finally:
+            for m, old in caches:
+                m.CACHE_DIR = old  # else the test run would extract every training video again
     return {"fps": frames / sec if sec else None, "sec_per_video": sec / len(videos), "n_videos": len(videos)}
 
 

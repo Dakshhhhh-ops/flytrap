@@ -1,37 +1,84 @@
-"""FlyTrap detector: act-centric dump/no-dump + onset from scene-agnostic act features.
+"""FlyTrap detector: was something dumped, and at which second, from what people do rather than where they are.
 
-For every second t of a video we describe the act around t (actors present before/now,
-actors gone later, a new static blob that appears near where actors were and persists)
-and a gradient-boosted classifier scores "the dump starts near t". The video alarm is the
-best-scoring second if it clears a threshold picked on camera-held-out training folds.
-Contest-window idea (answer once, at the most likely onset) follows watch-the-act-iwdd (MIT).
+1. Act: a linear head on V-JEPA 2 action scores rates every 4 s clip; the video score is the best smoothed clip.
+2. When: a second linear head scores "the dump starts here"; we answer the second whose contest window
+   [g-3, g+10] holds the most onset probability.
+3. Pile: only when an alarm fires, the static-blob features of ft_features give the box of what was left behind.
+
+Steps 1 and 2 follow the action branch and the window-mass decoding of watch-the-act-iwdd (MIT licence, Kale and
+Bajwa, https://github.com/angadbajwa23/watch-the-act-iwdd). We do not use their appearance detector.
 """
 import os
-import pickle
+from pathlib import Path
 
 import numpy as np
-from sklearn.ensemble import HistGradientBoostingClassifier
+from scipy.special import expit, logsumexp, ndtr
+from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupKFold
+from sklearn.preprocessing import StandardScaler
 
-from ml import ft_features
+from ml import action_features, ft_features
+from ml.data import probe
 
-DEFAULT_WEIGHTS = "C:/data/flytrap-weights/flytrap.pkl"
-POS_WIN = (-1, 6)       # seconds around onset g labelled positive
-BOX_DELAY = 10          # report the pile's box this many seconds after onset
+DEFAULT_WEIGHTS = str(Path(__file__).with_name("weights") / "flytrap.npz")
+BOX_DELAY = 10  # report the pile's box this many seconds after onset
+# Something-Something-v2 classes for dropping, putting down, throwing and tipping out
+DUMP_CLASSES = [8, 9, 10, 11, 12, 102, 104, 105, 106, 107, 108, 109, 112, 114, 151, 155, 159]
 
 
-def window_features(x):
-    """x: (S, C) per-second channels -> (S, F) features describing the act around each second."""
-    S = len(x)
-    pad = np.concatenate([np.repeat(x[:1], 4, 0), x, np.repeat(x[-1:], 15, 0)])
-    c = np.cumsum(np.concatenate([np.zeros((1, x.shape[1]), x.dtype), pad]), 0)
+def _linear(X, y, C):
+    """Logistic regression on standardised inputs, returned as plain (weights, bias)."""
+    sc = StandardScaler().fit(X)
+    clf = LogisticRegression(C=C, max_iter=2000, class_weight="balanced").fit(sc.transform(X), y)
+    w = clf.coef_[0] / sc.scale_
+    return w, float(clf.intercept_[0] - sc.mean_ @ w)
 
-    def mean(a, b):  # mean of x[t+a : t+b] for every t (with edge padding)
-        return (c[np.arange(S) + 4 + b] - c[np.arange(S) + 4 + a]) / (b - a)
 
-    # IWDD clips are short (often 15-60 s), so the windows are too
-    pre, now, post, late = mean(-4, 0), mean(0, 2), mean(3, 8), mean(8, 15)
-    return np.hstack([pre, now, post, late, post - pre, late - pre])
+def _fit_act(A, videos):
+    """Multiple-instance learning: in each onset clip the positive is the view that shows the act best."""
+    pick = [logsumexp(a[..., DUMP_CLASSES], -1) - logsumexp(a, -1) for a in A]
+    for _ in range(2):
+        X, y = [], []
+        for a, p, v in zip(A, pick, videos):
+            s = np.arange(len(a))
+            if v.label:
+                pos = (s >= v.onset_sec - 3) & (s <= v.onset_sec)
+                neg = (s + 4 <= v.onset_sec - 1) | (s >= v.onset_sec + 6)
+            else:
+                pos, neg = np.zeros(len(a), bool), np.ones(len(a), bool)
+            X += [a[i, p[i].argmax()][None] for i in np.flatnonzero(pos)] + [a[neg].reshape(-1, a.shape[-1])]
+            y += [1] * int(pos.sum()) + [0] * int(neg.sum() * a.shape[1])
+        w, b = _linear(np.concatenate(X), np.array(y), 0.1)
+        pick = [a @ w + b for a in A]
+    return w, b
+
+
+def _act_score(a, head):
+    s = (a @ head[0] + head[1]).max(1)
+    p = np.concatenate([s[:1], s, s[-1:]])
+    return float(((p[:-2] + p[1:-1] + p[2:]) / 3).max())
+
+
+def _context(a):
+    """Per clip: whole-frame, tile-max and tile-mean scores, and their change from the previous to the next clip."""
+    f = np.concatenate([a[:, 0], a[:, 1:].max(1), a[:, 1:].mean(1)], 1)
+    p = np.concatenate([f[:1], f, f[-1:]])
+    return np.concatenate([p[1:-1], p[2:] - p[:-2]], 1)
+
+
+def _fit_when(A, videos):
+    pos = [(a, v) for a, v in zip(A, videos) if v.label]
+    y = np.concatenate([np.abs(np.arange(len(a)) + 1 - v.onset_sec) <= 1.5 for a, v in pos]).astype(int)
+    return _linear(np.concatenate([_context(a) for a, _ in pos]), y, 0.001)
+
+
+def _when(a, head, duration):
+    """Whole second with the highest chance that the onset g satisfies g-3 <= answer <= g+10."""
+    s = _context(a) @ head[0] + head[1]
+    p = np.exp(s - logsumexp(s))
+    u = np.arange(len(s)) + 1.0  # a 4 s clip stands for an onset 1 s after its start
+    t = np.arange(int(duration) + 1)[:, None]
+    return float((p * (ndtr(t + 3.5 - u) - ndtr(t - 10.5 - u))).sum(1).argmax())
 
 
 def _hit(pred_t, g):
@@ -39,9 +86,9 @@ def _hit(pred_t, g):
 
 
 def _best_threshold(scores, onsets_pred, videos):
-    """Pick the alarm threshold that maximises contest F1 on (out-of-fold) per-video maxima."""
-    best = (-1.0, 0.5)
-    for thr in np.unique(np.round(scores, 3)):
+    """Pick the alarm threshold that maximises contest F1 on out-of-fold predictions."""
+    best = (-1.0, 0.0)
+    for thr in np.unique(scores):
         tp = fp = fn = 0
         for s, t, v in zip(scores, onsets_pred, videos):
             fire = s >= thr
@@ -60,88 +107,66 @@ def _best_threshold(scores, onsets_pred, videos):
 
 
 class FlyTrapPredictor:
-    name = "flytrap"
+    name = "flytrap-v1"
 
-    def __init__(self, use_yolo=True):
-        self.use_yolo = use_yolo
-        self.clf = None
-        self.type_clf = None
-        self.threshold = 0.5
-
-    def _feats(self, path):
-        f = ft_features.extract(path, use_yolo=self.use_yolo)
-        return window_features(f["x"]), f
-
-    def _dataset(self, videos, feats):
-        X, y = [], []
-        for v, (F, _) in zip(videos, feats):
-            t = np.arange(len(F))
-            yy = np.zeros(len(F), int)
-            if v.label and v.onset_sec is not None:
-                yy = ((t >= v.onset_sec + POS_WIN[0]) & (t <= v.onset_sec + POS_WIN[1])).astype(int)
-            X.append(F)
-            y.append(yy)
-        return np.vstack(X), np.concatenate(y)
-
-    @staticmethod
-    def _new_clf():
-        return HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15,
-                                              l2_regularization=1.0, class_weight="balanced", random_state=0)
+    def __init__(self, use_yolo=True, cache=True):
+        self.use_yolo, self.cache = use_yolo, cache
+        self.act = self.when = self.kind = None  # linear heads (weights, bias); kind > 0 means static
+        self.threshold, self.platt = 0.0, (1.0, 0.0)
 
     def fit(self, videos):
         videos = [v for v in videos if not (v.label and v.onset_sec is None)]
-        feats = [self._feats(v.path) for v in videos]
+        A = [action_features.extract(v.path, cache=self.cache) for v in videos]
+        dur = [v.n_frames / v.fps for v in videos]
         groups = np.array([v.camera_id for v in videos])
-        # out-of-fold (camera-disjoint) video scores to choose the alarm threshold honestly
-        k = min(3, len(set(groups)))
-        oof_s, oof_t = np.zeros(len(videos)), np.zeros(len(videos))
-        if k >= 2:
-            for tr, te in GroupKFold(k).split(videos, groups=groups):
-                X, y = self._dataset([videos[i] for i in tr], [feats[i] for i in tr])
-                clf = self._new_clf().fit(X, y) if len(set(y)) > 1 else None
-                for i in te:
-                    p = clf.predict_proba(feats[i][0])[:, 1] if clf else np.zeros(len(feats[i][0]))
-                    oof_s[i], oof_t[i] = p.max(), float(p.argmax())
-        X, y = self._dataset(videos, feats)
-        self.clf = self._new_clf().fit(X, y)
-        if k < 2:
-            for i, (F, _) in enumerate(feats):
-                p = self.clf.predict_proba(F)[:, 1]
-                oof_s[i], oof_t[i] = p.max(), float(p.argmax())
-        self.threshold = _best_threshold(oof_s, oof_t, videos)
-        # cheap static/dynamic head on the features at the true onset
-        pos = [(F[min(int(v.onset_sec), len(F) - 1)], v.dump_type) for v, (F, _) in zip(videos, feats)
-               if v.label and v.dump_type in ("static", "dynamic")]
-        types = [t for _, t in pos]
-        self.type_clf = None
-        if min(types.count("static"), types.count("dynamic")) >= 3:
-            self.type_clf = self._new_clf().fit(np.array([f for f, _ in pos]), types)
+        # threshold and confidence come from videos of cameras the heads did not see
+        score, when = np.zeros(len(videos)), np.zeros(len(videos))
+        for tr, te in GroupKFold(min(4, len(set(groups)))).split(videos, groups=groups):
+            Atr, Vtr = [A[i] for i in tr], [videos[i] for i in tr]
+            act, wh = _fit_act(Atr, Vtr), _fit_when(Atr, Vtr)
+            for i in te:
+                score[i], when[i] = _act_score(A[i], act), _when(A[i], wh, dur[i])
+        self.threshold = _best_threshold(score, when, videos)
+        cal = LogisticRegression().fit(score[:, None], [v.label for v in videos])
+        self.platt = float(cal.coef_[0, 0]), float(cal.intercept_[0])
+        self.act, self.when = _fit_act(A, videos), _fit_when(A, videos)
+        typed = [(_context(a)[min(int(v.onset_sec), len(a) - 1)], v.dump_type == "static")
+                 for a, v in zip(A, videos) if v.label and v.dump_type in ("static", "dynamic")]
+        y = [s for _, s in typed]
+        self.kind = _linear(np.array([f for f, _ in typed]), y, 0.001) if len(set(y)) == 2 else None
 
     def predict(self, video_path):
-        F, f = self._feats(video_path)
-        p = self.clf.predict_proba(F)[:, 1]
-        t = int(p.argmax())
-        if p[t] < self.threshold:
+        a = action_features.extract(video_path, cache=self.cache)
+        score = _act_score(a, self.act)
+        if score < self.threshold:
             return []
-        b = f["bbox"][min(t + BOX_DELAY, len(F) - 1)]
-        dump_type = self.type_clf.predict(F[t:t + 1])[0] if self.type_clf else "unknown"
-        return [{"onset_sec": float(t), "confidence": float(p[t]),
-                 "bbox": [int(round(v)) for v in b] if b[2] * b[3] > 0 else None,
-                 "dump_type": str(dump_type)}]
+        fps, n = probe(video_path)
+        t = _when(a, self.when, n / (fps or 25.0))
+        box = ft_features.extract(video_path, use_yolo=self.use_yolo, cache=self.cache)["bbox"]
+        b = box[min(int(t) + BOX_DELAY, len(box) - 1)]
+        kind = "unknown"
+        if self.kind:
+            kind = "static" if _context(a)[min(int(t), len(a) - 1)] @ self.kind[0] + self.kind[1] > 0 else "dynamic"
+        return [{"onset_sec": t, "confidence": float(expit(self.platt[0] * score + self.platt[1])),
+                 "bbox": [int(round(v)) for v in b] if b[2] * b[3] > 0 else None, "dump_type": kind}]
 
     def save(self, weights_path=DEFAULT_WEIGHTS):
-        os.makedirs(os.path.dirname(weights_path), exist_ok=True)
-        with open(weights_path, "wb") as fh:
-            pickle.dump({"clf": self.clf, "type_clf": self.type_clf, "threshold": self.threshold,
-                         "use_yolo": self.use_yolo, "feat_version": ft_features.FEAT_VERSION}, fh)
+        heads = {"act": self.act, "when": self.when, "kind": self.kind}
+        os.makedirs(os.path.dirname(os.path.abspath(weights_path)), exist_ok=True)
+        np.savez(weights_path, threshold=self.threshold, platt=self.platt, version=action_features.VERSION,
+                 **{k: np.append(*h) for k, h in heads.items() if h})
 
 
 def load_flytrap(weights_path=DEFAULT_WEIGHTS):
-    """Returns a FlyTrap Predictor; trained if weights_path exists, otherwise untrained (call fit)."""
-    m = FlyTrapPredictor()
-    if weights_path and os.path.exists(weights_path):
-        with open(weights_path, "rb") as fh:
-            d = pickle.load(fh)  # only load weights files you produced yourself
-        assert d["feat_version"] == ft_features.FEAT_VERSION, "weights built with other features"
-        m.clf, m.type_clf, m.threshold, m.use_yolo = d["clf"], d["type_clf"], d["threshold"], d["use_yolo"]
+    """Trained FlyTrap predictor. None gives an untrained one that caches features, for fitting (bench, training)."""
+    if not weights_path:
+        return FlyTrapPredictor()
+    m = FlyTrapPredictor(cache=False)  # live use: nothing derived from the footage is left on disk
+    with np.load(weights_path) as d:  # plain arrays: unlike a pickle, loading them cannot run code
+        if int(d["version"]) != action_features.VERSION:
+            raise ValueError(f"{weights_path} was trained on other features; retrain with ml.train_flytrap")
+        m.threshold, m.platt = float(d["threshold"]), tuple(d["platt"].tolist())
+        for k in ("act", "when", "kind"):
+            if k in d:
+                setattr(m, k, (d[k][:-1], float(d[k][-1])))
     return m

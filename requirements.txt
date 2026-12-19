@@ -9,6 +9,8 @@ ultralytics
 torch
 torchvision
 scikit-learn
+scipy
+transformers
 psutil
 # tests
 pytest

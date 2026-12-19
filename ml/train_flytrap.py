@@ -1,6 +1,6 @@
-"""Train the FlyTrap model on a split and save weights (outside the repo).
+"""Train the FlyTrap model on a split and save its weights (linear heads, a few KB).
 
-    python -m ml.train_flytrap --split train --out C:/data/flytrap-weights/flytrap.pkl
+    python -m ml.train_flytrap --split train
 
 Camera-disjoint evaluation is done by ml.bench, which calls fit/predict per fold.
 """

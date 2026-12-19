@@ -1,12 +1,12 @@
-"""Synthetic check of the act features and the FlyTrap fit/predict loop (no YOLO, no dataset)."""
+"""Synthetic check of the pile features and the FlyTrap fit/predict loop (no YOLO, no V-JEPA, no dataset)."""
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 import pytest
 
-from ml import ft_features
-from ml.flytrap_model import FlyTrapPredictor, load_flytrap, window_features
+from ml import action_features, ft_features
+from ml.flytrap_model import DUMP_CLASSES, FlyTrapPredictor, load_flytrap
 
 
 @dataclass
@@ -16,6 +16,8 @@ class V:
     label: int
     onset_sec: float | None
     dump_type: str = "static"
+    fps: float = 10
+    n_frames: int = 400
 
 
 def make_video(path, drop_at, bg=(90, 90, 90), secs=40, fps=10):
@@ -49,25 +51,34 @@ def test_static_blob_appears_after_drop(tmp_path):
     x, y, w, h = f["bbox"][20]
     assert 130 < x + w / 2 < 210 and 160 < y + h / 2 < 210
     assert ft_features.extract(str(p), use_yolo=False)["x"].shape == f["x"].shape  # cache hit
-    assert window_features(f["x"]).shape == (len(f["x"]), 6 * len(ft_features.CHANNELS))
 
 
-def test_fit_predict_finds_onset(tmp_path):
-    vids = []
+def fake_actions(drop, seed, n=40):
+    """(n, 5, 174) action scores: noise, plus a "putting down" response in one tile of the clips that show the drop."""
+    a = np.random.default_rng(seed).normal(0, 1, (n, 5, 174)).astype(np.float32)
+    if drop is not None:
+        a[drop - 2:drop + 1, 1 + seed % 4, DUMP_CLASSES] += 6
+    return a
+
+
+def test_fit_predict_finds_onset(tmp_path, monkeypatch):
+    vids, acts = [], {}
     for i in range(12):
-        bg = (60 + 15 * (i % 6),) * 3
         drop = 8 + 2 * (i % 5) if i % 2 == 0 else None
         p = tmp_path / f"v{i}.avi"
-        make_video(p, drop, bg=bg)
-        vids.append(V(str(p), f"cam{i % 6}", int(drop is not None), drop))
+        make_video(p, drop)
+        acts[str(p)] = fake_actions(drop, i)
+        vids.append(V(str(p), f"cam{i % 6}", int(drop is not None), drop, "static" if i % 4 else "dynamic"))
+    monkeypatch.setattr(action_features, "extract", lambda path, cache=True: acts[str(path)])
     m = FlyTrapPredictor(use_yolo=False)
     m.fit(vids)
-    pos_out = m.predict(vids[0].path)
-    assert pos_out and -3 <= pos_out[0]["onset_sec"] - vids[0].onset_sec <= 10
-    assert set(pos_out[0]) == {"onset_sec", "confidence", "bbox", "dump_type"}
-    w = tmp_path / "w.pkl"
+    out = m.predict(vids[0].path)
+    assert out and -3 <= out[0]["onset_sec"] - vids[0].onset_sec <= 10
+    assert set(out[0]) == {"onset_sec", "confidence", "bbox", "dump_type"} and 0.5 < out[0]["confidence"] <= 1
+    assert out[0]["bbox"] and out[0]["dump_type"] in ("static", "dynamic")
+    assert m.predict(vids[1].path) == []
+    w = tmp_path / "w.npz"
     m.save(str(w))
     m2 = load_flytrap(str(w))
     m2.use_yolo = False
-    assert m2.predict(vids[0].path) == pos_out
-    assert m.predict(vids[1].path) == []
+    assert m2.cache is False and m2.predict(vids[0].path) == out
