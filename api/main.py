@@ -105,8 +105,8 @@ def ticket_out(r: sqlite3.Row) -> dict:
     # age counts from the dump itself: waste that has sat longer is picked up first
     end = parse(r["closed_at"]) if r["closed_at"] else datetime.now(timezone.utc)
     age_hours = max(0.0, (end - parse(r["onset_ts"])).total_seconds() / 3600)
-    return {"id": r["id"], "event_id": r["event_id"], "camera_id": r["camera_id"], "lat": c["lat"], "lon": c["lon"],
-            "size_estimate": r["size_estimate"], "still_url": f"/clips/{r['still']}", "status": r["status"],
+    return {"id": r["id"], "event_id": r["event_id"], "camera_id": r["camera_id"], "camera_name": c["name"],
+            "lat": c["lat"], "lon": c["lon"], "size_estimate": r["size_estimate"], "still_url": f"/clips/{r['still']}", "status": r["status"],
             "created_at": r["created_at"], "closed_at": r["closed_at"],
             "priority": round(age_hours * SIZE_WEIGHT[r["size_estimate"]], 3)}
 

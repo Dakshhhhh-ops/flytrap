@@ -68,3 +68,8 @@ kbd { border: 1px solid var(--muted); border-bottom-width: 2px; border-radius: 4
   .top, main { padding-left: 1rem; padding-right: 1rem; }
   .stats div { padding: .5rem 1rem; }
 }
+.badge { display: inline-block; padding: .1rem .5rem; border-radius: 4px; color: #fff; font-size: .8rem; font-weight: 700; text-transform: capitalize; }
+.badge.high { background: #b91c1c; }
+.badge.medium { background: #c2410c; }
+.badge.low { background: #854d0e; }
+button:disabled { opacity: .55; cursor: not-allowed; }

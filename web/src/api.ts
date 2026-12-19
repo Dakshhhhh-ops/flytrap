@@ -23,6 +23,7 @@ export interface Ticket {
   id: string
   event_id: string
   camera_id: string
+  camera_name: string
   lat: number | null
   lon: number | null
   size_estimate: Size
@@ -68,7 +69,7 @@ export const api = {
   reject: (id: string, reviewer: string, reason: RejectReason, note = '') =>
     req<unknown>(`/api/events/${encodeURIComponent(id)}/reject`, { reviewer, reason, note }),
   tickets: (status: Ticket['status']) => req<Ticket[]>(`/api/tickets?status=${status}`),
-  closeTicket: (id: string) => req<unknown>(`/api/tickets/${encodeURIComponent(id)}/close`, {}),
+  closeTicket: (id: string, reviewer: string) => req<unknown>(`/api/tickets/${encodeURIComponent(id)}/close`, { reviewer }),
   hotspots: () => req<Hotspot[]>('/api/hotspots'),
   stats: () => req<Stats>('/api/stats'),
 }

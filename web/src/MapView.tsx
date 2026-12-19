@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
-import { api } from './api'
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
+import { api, priorityLevel, type Level } from './api'
+
+maplibregl.setWorkerUrl(workerUrl) // the bundler does not emit MapLibre's worker by itself
 
 const style: maplibregl.StyleSpecification = {
   version: 8,
@@ -15,8 +18,7 @@ const style: maplibregl.StyleSpecification = {
   layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
 }
 
-const priorityColour = (p: number, max: number) =>
-  p >= max * 0.66 ? '#b91c1c' : p >= max * 0.33 ? '#ea580c' : '#ca8a04'
+const COLOUR: Record<Level, string> = { high: '#b91c1c', medium: '#ea580c', low: '#ca8a04' }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
@@ -67,11 +69,11 @@ export default function MapView() {
         const max = Math.max(1, ...ts.map((t) => t.priority))
         for (const t of ts) {
           const popup = new maplibregl.Popup({ offset: 25 }).setHTML(
-            `<strong>Ticket ${esc(t.id)}</strong><br>${esc(t.camera_id)} · ${esc(t.size_estimate)} · priority ${t.priority.toFixed(1)}` +
-            `<img class="popup-still" src="${esc(t.still_url)}" alt="Blurred still of dumped waste at ${esc(t.camera_id)}">`,
+            `<strong>${esc(t.camera_name)}</strong><br>${esc(t.size_estimate)} pile · priority ${t.priority.toFixed(1)}` +
+            `<img class="popup-still" src="${esc(t.still_url)}" alt="Blurred still of dumped waste at ${esc(t.camera_name)}">`,
           )
-          const m = new maplibregl.Marker({ color: priorityColour(t.priority, max) }).setLngLat([t.lon, t.lat]).setPopup(popup).addTo(map)
-          m.getElement().setAttribute('aria-label', `Open ticket ${t.id}, priority ${t.priority.toFixed(1)}`)
+          const m = new maplibregl.Marker({ color: COLOUR[priorityLevel(t.priority, max)] }).setLngLat([t.lon, t.lat]).setPopup(popup).addTo(map)
+          m.getElement().setAttribute('aria-label', `Open ticket at ${t.camera_name}, priority ${t.priority.toFixed(1)}`)
         }
 
         const pts = [...hs, ...ts]
@@ -90,7 +92,7 @@ export default function MapView() {
   return (
     <section aria-label="Hotspot map">
       {err && <p className="banner" role="alert">Could not load hotspots or tickets.</p>}
-      <p className="legend">Circles: hotspots sized by approved dumps. Pins: open tickets, <span style={{ color: '#b91c1c' }}>■</span> high, <span style={{ color: '#ea580c' }}>■</span> medium, <span style={{ color: '#ca8a04' }}>■</span> low priority.</p>
+      <p className="legend">Circles: hotspots sized by approved dumps. Pins: open tickets, <span style={{ color: COLOUR.high }}>■</span> high, <span style={{ color: COLOUR.medium }}>■</span> medium, <span style={{ color: COLOUR.low }}>■</span> low priority.</p>
       <div ref={el} className="map" />
     </section>
   )

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, byPriority, newestFirst, type Event, type RejectReason, type Stats, type Ticket } from './api'
+import { ago, api, byPriority, newestFirst, priorityLevel, type Event, type RejectReason, type Stats, type Ticket } from './api'
 import MapView from './MapView'
 
 type Tab = 'queue' | 'map' | 'tickets'
@@ -111,7 +111,7 @@ export default function App() {
           )
         )}
         {tab === 'map' && <MapView />}
-        {tab === 'tickets' && <Tickets toast={toast} />}
+        {tab === 'tickets' && <Tickets toast={toast} reviewer={reviewer} />}
       </main>
 
       <div className="toasts" aria-live="polite" role="status">
@@ -184,7 +184,7 @@ function Card({ ev, active, onFocus, onDecide }: {
   )
 }
 
-function Tickets({ toast }: { toast: (t: string) => void }) {
+function Tickets({ toast, reviewer }: { toast: (t: string) => void; reviewer: string }) {
   const [tickets, setTickets] = useState<Ticket[] | null>(null)
   const [err, setErr] = useState(false)
 
@@ -198,16 +198,17 @@ function Tickets({ toast }: { toast: (t: string) => void }) {
   const close = async (t: Ticket) => {
     setTickets((l) => l && l.filter((x) => x.id !== t.id))
     try {
-      await api.closeTicket(t.id)
-      toast(`Ticket ${t.id} closed`)
+      await api.closeTicket(t.id, reviewer)
+      toast(`Ticket closed: ${t.camera_name}`)
     } catch (e) {
       setTickets((l) => (l ? [...l, t] : [t]))
-      toast(`Could not close ticket ${t.id}: ${(e as Error).message}`)
+      toast(`Could not close ticket for ${t.camera_name}: ${(e as Error).message}`)
     }
   }
 
   if (tickets === null) return <p className="empty">{err ? 'Could not load tickets.' : 'Loading…'}</p>
-  if (tickets.length === 0) return <p className="empty">No open tickets.</p>
+  if (tickets.length === 0) return <p className="empty">No open tickets. Approve a clip in the review queue to create one.</p>
+  const max = Math.max(...tickets.map((t) => t.priority))
   return (
     <table className="tickets">
       <caption>Open cleanup tickets, highest priority first</caption>
@@ -215,12 +216,12 @@ function Tickets({ toast }: { toast: (t: string) => void }) {
       <tbody>
         {[...tickets].sort(byPriority).map((t) => (
           <tr key={t.id}>
-            <td><img src={t.still_url} alt={`Blurred still of dumped waste at ${t.camera_id}`} /></td>
-            <td>{t.camera_id}</td>
+            <td><img src={t.still_url} alt={`Blurred still of dumped waste at ${t.camera_name}`} /></td>
+            <td>{t.camera_name}</td>
             <td>{t.size_estimate}</td>
-            <td>{t.priority.toFixed(1)}</td>
-            <td>{fmtTime(t.created_at)}</td>
-            <td><button className="secondary" onClick={() => close(t)}>Close</button></td>
+            <td><span className={`badge ${priorityLevel(t.priority, max)}`}>{priorityLevel(t.priority, max)}</span> {t.priority.toFixed(1)}</td>
+            <td title={fmtTime(t.created_at)}>{ago(t.created_at)}</td>
+            <td><button className="secondary" disabled={!reviewer} title={reviewer ? undefined : 'Enter your name in the review queue first'} onClick={() => close(t)}>Mark cleaned up</button></td>
           </tr>
         ))}
       </tbody>
