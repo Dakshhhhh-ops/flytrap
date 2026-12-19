@@ -1,155 +1,34 @@
 # FlyTrap demo video plan
 
-Arbiter Hacks V1, Theme track "Rethinking Waste". Hard limit 3:00, target 2:40. Upload to YouTube (unlisted is fine) or Vimeo. The video must show the project working, so every product shot is a real screen capture of the real app, not a mockup.
+Arbiter Hacks V1, track "Rethinking Waste". Two to three minutes; this plan runs about 2:45.
 
-Rule for the whole video: no frame from MIVIA-IWDD appears anywhere, not in the cold open, the benchmark section or a thumbnail. We have no licence to redistribute it. All footage of dumps is our own staged footage, listed below.
+The film watches one street corner from a fixed, high view, like a street camera. A real pile gets a ticket, is cleared and weighed, and the corner is empty at the end.
 
-## 1. Shot list: staged footage
+## Rules
 
-### Camera setup (same for every clip)
+- No frame from the MIVIA-IWDD dataset, anywhere. We have no licence to redistribute it.
+- Staged clips are labelled "Staged by our team" on screen. Real piles were reported from photos, not found by a camera, and the film says so.
+- Every number comes from a file in this repo, the app's own records or the scrap dealer's slip. `[ ]` marks numbers that don't exist until the cleanup is done. Lines about things that did not happen are cut.
+- Everyone who appears has agreed. No strangers' faces, number plates or phone numbers.
 
-- Mount the phone or camera high, 2.5 to 3.5 m up (first-floor window, balcony, top of a ladder clamped to a railing), angled down about 30 to 45 degrees. That is how a street CCTV camera sees a kerb.
-- Fixed: tripod or clamp, no hand-holding, no zoom, no pan. Turn off stabilisation if it causes drift.
-- Landscape, 1920x1080, 25 or 30 fps, H.264 mp4. Lock exposure and focus (tap and hold on most phones) so the picture doesn't pulse when someone walks in.
-- Frame a kerb, wall or corner with clear ground where a pile can be left. Keep house numbers, shop signs and car plates out of frame where you can.
-- Record at least 15 s of empty scene before anything happens and 15 s after, so the worker has the 10 s before and after onset that the clip needs.
-- Use props that are clearly ours and get taken away straight after: taped cardboard boxes, a bin bag stuffed with paper, an old chair. Do not actually leave waste on a public street. Film on private ground (a driveway, a courtyard, a car park with the owner's permission) if you can.
+## Script
 
-### Clips
-
-| File | Lighting | What happens | Length |
+| Time | Picture | Voice | Source |
 |---|---|---|---|
-| `demo/cam01_day_static.mp4` | Daylight, overcast or shade (avoid hard shadows) | Empty scene 20 s. One person walks in carrying two boxes and a bin bag, puts them down against the wall, walks out without them. Hold on the pile 20 s. This is the main clip used in the live run. | 60 s |
-| `demo/cam02_dusk_vehicle.mp4` | Dusk or overcast evening | Empty 20 s. A car pulls into frame, a person gets out, takes a bag or chair from the boot, drops it on the kerb, drives off. Hold 20 s. Shows that vehicles get blurred too. | 75 s |
-| `demo/cam03_night_smallbag.mp4` | Night, one street light or porch light | Empty 20 s. A person walks in, drops one small bag at the edge of the light, leaves. Hold 20 s. Run the worker on it beforehand and keep it whatever happens: if it is missed, it becomes the "what doesn't work yet" example. | 60 s |
-| `demo/cam01_day_negative.mp4` | Daylight, same spot as clip 1 | Empty 15 s. A person walks through carrying a box and keeps carrying it out of frame. A second person walks past with nothing. Nothing is left behind. Hold 15 s. Expected result: no event in the queue. | 50 s |
-| `demo/cam02_day_pickup.mp4` (optional) | Daylight | A pile is already there. A person walks in and takes it away. Tests that removal is not flagged as a dump. | 45 s |
+| 0:00-0:14 | Pile 1, high and still. The light changes: morning, noon, evening. People pass. Street sound, no music | "This has been here for about [X] days. Everyone who walks past knows. Nobody knows whose job it is." | people's answers |
+| 0:14-0:30 | Pile held in place, the place behind it becomes the other piles. One line of text: 3 days, then 24 days | "It isn't only here. Oakland publishes every dumping report it gets. Two years ago, half were closed in three days. Now it takes twenty-four." | docs/oakland-311.json |
+| 0:30-0:40 | Back to pile 1. The ticket card opens over the pile | "FlyTrap turns dumped waste into a job for someone, and keeps that job open until the street is clean." | |
+| 0:40-1:12 | Staged clip, labelled "staged by our team". Blur appears, queue card, waste type, Approve, ticket | "Here's a dump we staged. FlyTrap finds the second it was left, and blurs the people before the clip is saved. A person decides: this is dumping, it's cardboard, it can be recycled. One click, and it's a ticket." | app |
+| 1:12-1:20 | Second staged clip: person walks past carrying a box. Queue stays empty | "Walking past with a box isn't dumping. No alert." (only if that is what happens) | app |
+| 1:20-1:58 | Real cleanup. Hands lifting, sorting, the scale. Music starts at the first lift. Phone: after photo, weight, recycled | "Then we took it outside. Five real piles, reported from photos, each with a ticket. We cleared them, sorted them and weighed them. A ticket won't close without a photo, a weight, and how much was recycled." | app |
+| 1:58-2:10 | Dealer's scale and slip, phone number covered. Worker's words as text or voice | "[W] kilos went to a scrap dealer. This is his slip." then the exact quote | slip |
+| 2:10-2:30 | Plain table, rows as spoken | "The detector follows published work by Kale and Bajwa. On cameras it never saw, it scores 0.72. Guessing the same second every time scores 0.55. It still flags one in four busy clips by mistake, so a person checks every one." | ml/results |
+| 2:30-2:45 | Five places, before to after, one by one. Scale total. Last: corner 1, empty, people walking past. Name card | "Five piles. [Z] kilos. This corner is just a corner again." | results.py |
 
-Record each clip two or three times and keep the cleanest take. Name takes `..._t2.mp4` while working, and copy only the chosen one into `demo/` under the exact name above. `demo/` is gitignored; never commit footage.
+## If no pile is cleared
 
-### Consent
+Open on our own staged corner, leave out 1:20-2:10 and the last row, use that time for the proof-of-cleanup screen and the Oakland figures, and end on what comes next: one real hotspot with one real crew.
 
-- Everyone who appears (team members or friends) agrees on the record before filming, in a short written note or a voice note: "I agree to be filmed for the FlyTrap hackathon demo and for the video to be published on YouTube." Keep the notes with the raw files, outside the repo.
-- Film no passers-by. If a stranger walks into a take, discard that take.
-- No children, no faces of anyone who has not agreed, no readable number plates. The worker blurs people and vehicles, but the raw files are not blurred, so treat them as private: keep them on the team drive, delete them after judging.
-- Do not show any raw (unblurred) staged frame in the video unless the person in it has agreed to that specifically. The safest plan, used below, is to show raw footage only of the empty scene and the pile after the person has left.
+## Footage
 
-### Loading clips into the app
-
-Use the worker, not `api/seed.py`, for the staged clips. The seed script only loads blurred events from `demo/events/` or makes drawn ones. To put a staged event in the deployed demo, stop the API, run the worker on the clip (after three failed tries it saves the blurred event in `worker/outbox/`), move that folder to `demo/events/<name>/` and commit it.
-
-```
-C:/dev/venvs/flytrap/Scripts/python.exe -m worker.run --camera cam-01 --source demo/cam01_day_static.mp4 --api http://localhost:8000
-```
-
-Map `cam01_*` to `--camera cam-01`, `cam02_*` to `cam-02`, `cam03_*` to `cam-03` (the names in `api/cameras.json`). Before recording, rename the cameras in `api/cameras.json` from the "(demo)" names to something such as "Alley behind 5th St (staged)", and keep the word "staged" so nobody mistakes them for real city cameras.
-
-## 2. Timed script (target 2:40)
-
-Narration is written to be read at a normal pace, about 150 words a minute. Read it, record it, then cut picture to the voice. On-screen text is a plain lower-third or title card, white on a dark bar, one line, at most eight words.
-
-### 0:00-0:10 Cold open: before and after
-
-- Picture: left half, a 4x4 grid of our own empty staged scenes playing at 16x speed with a clock counter running "00:00 ... 08:00:00" (fake long footage: loop the empty sections of our clips). Right half, the FlyTrap queue with one card. Cursor presses A, the card goes, cut to the map with a new pin dropping.
-- On-screen text: "8 hours of footage. 1 clip to check."
-- Narration: "Nobody watches eight hours of camera footage to find one dumped mattress. FlyTrap finds the clip, a person approves it, and a cleanup crew gets a ticket."
-- Capture: record the queue-approve-map sequence once at the end of the session (section 3 checklist), then reuse the first 4 s here.
-
-### 0:10-0:35 The problem
-
-- Picture: title card with each number as it is spoken, source line under it in small text. Then a still of our staged pile (clip 1, after the person has left).
-- On-screen text, in order:
-  - "Oakland: nearly $12M on dumping cleanup, FY 2024-25" / source: Oakland City Auditor, April 2026
-  - "457 camera incidents, 13% led to a citation" / source: ABC7, August 2024
-  - "Paid citations: just over $16,000. Enforcement: over $2M" / source: Oakland City Auditor
-- Narration: "Oakland spent nearly twelve million dollars cleaning up illegal dumping last fiscal year. Its dumping cameras recorded four hundred and fifty-seven incidents in a year, and only thirteen percent led to a citation, often because the plate wasn't readable. Paid citations brought in about sixteen thousand dollars, against more than two million to run enforcement. Meanwhile the pile stays on the street until someone complains. FlyTrap uses the same cameras for the part that works: finding the dump fast and getting it picked up."
-- Use only these numbers. They are all from `devpost-description-v2.md`; do not add others.
-
-### 0:35-1:25 Live run
-
-- Picture: screen capture, split or sequential:
-  1. (0:35-0:45) Terminal on the left third, browser on the right two-thirds showing the empty review queue ("No pending events..."). Type and run the worker command on `demo/cam01_day_static.mp4`. Let the terminal print its progress lines.
-  2. (0:45-0:55) Within about 5 s (the page polls every 5 s) the card appears in the queue with the count in the tab going to "Review queue (1)". Zoom in (in the edit) on the card: blurred clip playing, camera name, onset time, confidence, size, type.
-  3. (0:55-1:05) Let the clip loop once so viewers see the person walk in blurred, the pile appear, and the person leave blurred.
-  4. (1:05-1:12) Press A. First set the waste type. Toast: "Approved, ticket created: ...". Stats bar: Open tickets goes up by one.
-  5. (1:12-1:20) Click "Tickets": the new ticket with the blurred still, size and priority. Click "Map": the pin at the camera location.
-  6. (1:20-1:25) Quick cut: worker run on `demo/cam01_day_negative.mp4`, queue stays empty.
-- On-screen text: "Staged footage filmed by our team" (whole segment, small, top-left), then "Worker finds the dump" / "Reviewer presses A" / "Ticket + map pin" / "Walk-past: no alert".
-- Narration: "This is footage we staged ourselves, from a camera mounted high like a street camera. The worker reads the video, finds the second the waste was left, and cuts a twenty-second clip. People and the car are blurred before the clip is saved. It shows up in the review queue with the time, the confidence and a rough size. The reviewer watches it and presses A. That creates a cleanup ticket with a photo of the pile, ranked by size and age, and a pin on the hotspot map. Here's someone walking past carrying a box and not leaving it. No alert."
-- If the worker misses on the take you record, do not fake it. Use another take or another clip and say which one in the narration.
-
-### 1:25-1:55 The honest benchmark
-
-- Picture: a plain table built in the edit (or a screenshot of `ml/results/*.json` rendered as a table), no dataset frames. Rows appear one at a time.
-
-  | Method (same camera-disjoint split) | F1 | Precision | Recall | Median onset error |
-  |---|---|---|---|---|
-  | Always guess the same second | 0.545 | 0.409 | 0.819 | 5.0 s |
-  | First-frame-only classifier | 0.515 | 0.502 | 0.528 | 2.0 s |
-  | Frame-difference heuristic | 0.242 | 0.204 | 0.296 | 1.8 s |
-  | FlyTrap | 0.715 | 0.688 | 0.744 | 3.0 s |
-
-  Footer: "27 fps, 1.0 GB peak GPU memory, RTX 4050 laptop. Scored with the IWDD rule: hit if within 3 s before to 10 s after the dump."
-- On-screen text: "Tested only on cameras the model never saw"
-- Narration: "The detection method isn't ours. It follows published work by Kale and Bajwa, and their full system scores higher. What we checked is how it holds up on cameras it never saw. Always guessing the same second scores 0.55 on this data, and looking only at the first frame scores 0.52. FlyTrap scores 0.72, with a median timing error of three seconds. It also raises false alarms: one in four busy clips with no dumping still got flagged. That's why nothing goes out until a person approves it."
-- Every number comes from `ml/results/`. Keep all rows. Don't call the detector our invention.
-
-### 1:55-2:15 Privacy and human approval
-
-- Picture: side by side, raw frame of the empty scene with our pile (no person) vs the same moment in the stored blurred clip with the person blurred. Then the Reject dropdown open on a card ("Not dumping / Duplicate / Other"), then a short look at the `audit_log` rows (reviewer, action, time, reason) in a SQLite viewer or `sqlite3 flytrap.db "select * from audit_log"` in the terminal.
-- On-screen text: "Blurred before storage" / "Nothing dispatched without a person" / "Every decision logged"
-- Narration: "People and vehicles are blurred before the clip is saved. Blurring can miss something, so a reviewer should reject a clip that shows who it is. FlyTrap doesn't try to catch the dumper; it gets the waste picked up. Nothing goes out without a reviewer approving it, every approve and reject is logged with who, when and why, and a rejected clip is kept as a 'not dumping' example for that camera for the next retrain."
-
-### 2:15-2:30 What doesn't work yet
-
-- Picture: the result of `demo/cam03_night_smallbag.mp4` (missed, or flagged late, whichever is true), with the timeline marker showing the real drop time vs the prediction.
-- On-screen text: "Not solved yet: [TBD, e.g. small bags at night]"
-- Narration: "What doesn't work yet: [TBD, one real failure from testing, e.g. a small bag dropped at night at the edge of the light is missed]. We also haven't run it on a real city camera. That's the next step: one or two hotspot cameras for a month next to a sanitation team, comparing time to cleanup with their 311 reports."
-- Pick the failure from what actually happened in testing. If clip 3 was detected fine, show the failure you did find instead.
-
-### 2:30-2:40 Close
-
-- Picture: the map with the hotspot circle and open ticket pins, then an end card.
-- On-screen text (end card): "FlyTrap" / repo URL / "Arbiter Hacks V1, Rethinking Waste"
-- Narration: "FlyTrap: cameras find the dump, a person approves it, the crew picks it up. The code and the full benchmark are in the repo."
-
-Word count of narration is about 400 words, roughly 2:40 at a steady pace. If it runs long, cut from the problem section first, never from the benchmark or the limits.
-
-## 3. Recording checklist
-
-### Before recording
-
-- [ ] Fresh database: stop the API, move `flytrap.db` and `clips/` aside, restart, so the stats bar starts at zero and the queue is empty.
-- [ ] Rename cameras in `api/cameras.json` (keep "staged" in the names) and restart the API.
-- [ ] Build the web app (`npm run build` in `web/`) and open it from the API at `http://localhost:8000/`, not the Vite dev server.
-- [ ] Enter the reviewer name once (for example "Demo reviewer") so the form doesn't appear mid-take.
-- [ ] Pre-run the worker on each staged clip in a scratch database to confirm what it does. Write down which clips hit and which miss; the script must match.
-- [ ] Fill the "What doesn't work yet" [TBD] from the staged clips, and check the benchmark numbers from `ml/results/*.json`.
-- [ ] Map tiles: open the Map tab once beforehand so the map tiles are cached and load instantly.
-
-### Screen and browser
-
-- [ ] Display resolution 1920x1080, Windows scaling 100% (Settings > Display). If the laptop panel can't do 100% comfortably, record on an external 1080p monitor.
-- [ ] Chrome or Edge, new clean profile: no extensions, no signed-in avatar, no saved tabs.
-- [ ] Browser zoom 125% so text reads on a phone-sized YouTube player (Ctrl + plus). Check the queue card and stats bar still fit without scrolling.
-- [ ] Hide the bookmarks bar (Ctrl+Shift+B). Use full-screen (F11) for browser-only shots.
-- [ ] Windows Focus / Do not disturb on; close Discord, Slack, mail and anything that pops notifications.
-- [ ] Hide the taskbar (auto-hide) and clear the desktop if it appears.
-- [ ] Terminal: large font (18 pt or more), dark theme, clear the screen and history before the take, nothing personal in the prompt or path (use a short prompt).
-- [ ] Mouse: turn on cursor highlight or make the pointer larger; move slowly.
-
-### OBS settings
-
-- [ ] Settings > Video: base and output resolution 1920x1080, 30 fps.
-- [ ] Settings > Output: recording format mkv (remux to mp4 afterwards via File > Remux Recordings, so a crash doesn't lose the take), encoder NVENC H.264 (the RTX 4050), rate control CQP, CQ level 18 to 20.
-- [ ] Settings > Audio: 48 kHz. Record narration separately with a USB or headset mic in a quiet, soft-furnished room; mute desktop audio in OBS for screen takes.
-- [ ] Source: Display Capture of the 1080p screen (or Window Capture of the browser plus a second scene for the terminal).
-- [ ] Do a 10 s test recording and play it back full screen before the real takes.
-
-### Edit and upload
-
-- [ ] Cut picture to the narration; keep the real wait between running the worker and the card appearing, or shorten it with a visible "a few seconds later" text, never a hidden cut that implies it's instant.
-- [ ] Narration loudness about -14 LUFS; any music very low under voice, or none.
-- [ ] Burn in captions or upload an .srt (the narration text above is the transcript).
-- [ ] Final check: total length under 3:00; no MIVIA-IWDD frame anywhere; no unblurred face of anyone who didn't consent; no number plates; no API keys, emails or personal paths on screen.
-- [ ] Export 1920x1080 H.264 mp4, upload to YouTube as Unlisted (or Public) or Vimeo, confirm it plays logged out, paste the link into the submission.
+Never commit raw footage. `*.mp4` is ignored except blurred demo events in `demo/events/`.
