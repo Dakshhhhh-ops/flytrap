@@ -37,9 +37,9 @@ Kale and Bajwa measured this directly. A classifier that sees only the first fra
 
 FlyTrap therefore:
 
-- reports only camera-disjoint numbers,
+- leads with camera-disjoint numbers, and labels the official test split as the easier one it is,
 - runs a first-frame baseline on the same folds (`ml/baselines.py`, `FirstFrameClassifier`). Ours uses a frozen ResNet-18 instead of their SigLIP2 so it runs offline on a 6 GB GPU, so its score will not match 0.687 exactly,
-- uses features that describe the act (counts of people and vehicles, motion, a new static object near where people were) and not the scene's appearance.
+- decides from action scores (dropping, putting down, throwing) and not from the scene's appearance.
 
 The IWDD 2026 winner's 0.57 was measured on a private test set that we do not have, so we do not compare with it.
 

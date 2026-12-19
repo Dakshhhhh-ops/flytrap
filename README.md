@@ -125,10 +125,12 @@ Kale and Bajwa's full system reports 0.808 on unseen cameras and 0.86 on this te
 
 ## Limitations
 
+- False alarms are the main weakness: on unseen cameras, 50 of 200 normal videos raised one. That is why a person reviews every clip.
+- A stronger first-frame classifier than ours (SigLIP2, Kale and Bajwa) reports 0.687 on unseen cameras, so FlyTrap's 0.715 is a clear win over our baseline but a narrow one over theirs.
 - The detector is trained on 400 videos from one dataset. How it does on new cameras, at night, in rain, or with dumps hidden behind parked cars is not established beyond the camera-disjoint folds.
 - Blurring depends on a COCO person and vehicle detector. A person it misses is not blurred; the reviewer should reject any clip where that happens.
 - The size estimate is an area-fraction rule with thresholds set by eye.
-- The review console has no login. The reviewer name is typed in, so the audit log records who claimed to act, not an authenticated identity. Put it behind your own authentication before real use.
+- The review console has no login. The API can require a shared token (`FLYTRAP_REVIEWER_TOKEN`), but the reviewer name is typed in, so the audit log records who claimed to act, not an authenticated identity. Put it behind your own authentication before real use.
 - SQLite and local files suit one site. A city-wide deployment would need a shared database and object storage.
 - In RTSP mode the predictor reads a 40 s raw window from a temporary file that is deleted after each call. See [docs/privacy.md](docs/privacy.md).
 

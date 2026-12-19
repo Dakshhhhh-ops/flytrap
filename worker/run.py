@@ -25,6 +25,7 @@ BLUR_CLASSES = [0, 1, 2, 3, 5, 7]  # COCO: person, bicycle, car, motorcycle, bus
 YOLO_WEIGHTS = "yolo11n.pt"
 RTSP_BUFFER_SEC, RTSP_STEP_SEC, DEDUP_SEC = 40.0, 10.0, 60.0
 BLUR_CONF = 0.10  # low on purpose: an extra blur costs nothing, a missed person is a privacy leak
+DETECT_FPS = 10  # look for people this often; CARRY_SEC covers the frames in between
 CARRY_SEC = 0.5  # each box also blurs this many seconds before and after, covering one-frame misses
 # raw RTSP windows go here (outside OneDrive/%TEMP% sync), wiped at start so a crash leaves nothing behind
 RAW_TMP = Path(os.environ.get("FLYTRAP_TMP", "C:/dev/flytrap-tmp" if os.name == "nt" else "/tmp/flytrap-tmp"))
@@ -50,19 +51,18 @@ def yolo_detector():
 
 
 def blur_frame(frame, boxes):
-    """Pixelate then Gaussian-blur each x1,y1,x2,y2 box, padded 10%."""
+    """Pixelate then Gaussian-blur everything inside the x1,y1,x2,y2 boxes, each padded 10%."""
     h, w = frame.shape[:2]
-    out = frame.copy()
+    mask = np.zeros((h, w), bool)
     for x1, y1, x2, y2 in boxes:
         px, py = int((x2 - x1) * 0.1), int((y2 - y1) * 0.1)
-        x1, y1, x2, y2 = max(0, x1 - px), max(0, y1 - py), min(w, x2 + px), min(h, y2 + py)
-        if x2 <= x1 or y2 <= y1:
-            continue
-        roi = out[y1:y2, x1:x2]
-        small = cv2.resize(roi, (max(1, (x2 - x1) // 16), max(1, (y2 - y1) // 16)), interpolation=cv2.INTER_AREA)
-        roi = cv2.resize(small, (x2 - x1, y2 - y1), interpolation=cv2.INTER_NEAREST)
-        out[y1:y2, x1:x2] = cv2.GaussianBlur(roi, (51, 51), 0)
-    return out
+        mask[max(0, y1 - py):max(0, y2 + py), max(0, x1 - px):max(0, x2 + px)] = True
+    if not mask.any():
+        return frame
+    cell = max(16, w // 40)  # coarse enough that a face close to the camera is a few flat blocks
+    small = cv2.resize(frame, (max(1, w // cell), max(1, h // cell)), interpolation=cv2.INTER_AREA)
+    soft = cv2.GaussianBlur(cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST), (51, 51), 0)
+    return np.where(mask[..., None], soft, frame)
 
 
 def encode_h264(frames, fps):
@@ -89,7 +89,9 @@ def carry_boxes(per_frame, k):
 
 def make_media(frames, fps, onset_idx, detect):
     """frames: list of raw frames around the onset. Returns (clip_mp4_bytes, still_jpg_bytes)."""
-    boxes = carry_boxes([detect(f) for f in frames], int(CARRY_SEC * fps))
+    step = max(1, int(fps / DETECT_FPS))
+    found = [detect(f) if i % step == 0 else [] for i, f in enumerate(frames)]
+    boxes = carry_boxes(found, int(CARRY_SEC * fps))
     blurred = [blur_frame(f, b) for f, b in zip(frames, boxes)]
     still = blurred[min(len(blurred) - 1, onset_idx + int(POST_SEC * fps) - 1)]  # pile after the dump
     ok, jpg = cv2.imencode(".jpg", still, [cv2.IMWRITE_JPEG_QUALITY, 85])

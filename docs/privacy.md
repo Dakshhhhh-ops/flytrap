@@ -13,19 +13,19 @@ FlyTrap is built to get waste picked up, not to identify the person who left it.
 | `flytrap.db`, table `audit_log` | Reviewer name, decision, event id, reason, note, time | No |
 | `hard_negatives.jsonl` | Rejected event id, camera, onset second, clip file name, reason, time | No |
 | `worker/outbox/` | Blurred clip, still and metadata, only while the API is unreachable | Yes, blurred |
-| Feature cache (`FLYTRAP_CACHE`) | Per-second counts and area fractions, one box per second | No |
+| Feature caches (training and benchmark only; the worker does not write them) | Action scores, per-second counts and area fractions, one box per second | No |
 
 Media files get random names on upload. The client's file name is never used. Camera positions come from `api/cameras.json` and are the only location data.
 
 ## Blurring
 
-The worker blurs before it encodes. For every frame in the clip window it runs a COCO YOLO11n detector for people, bicycles, cars, motorcycles, buses and trucks, pads each box by 10%, pixelates it to 1/16 resolution and applies a 51x51 Gaussian blur. Only the blurred frames are passed to ffmpeg and the JPEG encoder (`worker/run.py`, `make_media`).
+The worker blurs before it encodes. Ten times a second through the clip window it runs a COCO YOLO11n detector for people, bicycles, cars, motorcycles, buses and trucks, at a deliberately low confidence, also blurs each box for half a second before and after, pads it by 10%, pixelates it into blocks of at least 16 px (1/40 of the frame width) and applies a 51x51 Gaussian blur. Only the blurred frames are passed to ffmpeg and the JPEG encoder (`worker/run.py`, `make_media`).
 
 Known gaps:
 
 - A person or vehicle the detector misses is not blurred. This is most likely for small, distant, partly hidden or badly lit people. The reviewer sees every clip before it goes anywhere and should reject one that shows an identifiable person.
 - Blur covers people and vehicles, not other identifying content such as house numbers or signs on a property.
-- In RTSP mode the detector takes a file path, so the raw 40 s buffer is written to a temp file for one predict call and deleted in a `finally` block. A crash at the wrong moment could leave that file in the system temp folder. Running the worker on the camera's own network keeps that risk on site.
+- In RTSP mode the detector takes a file path, so the raw 40 s buffer is written to a temp file for one predict call and deleted in a `finally` block. A crash at the wrong moment could leave that file in `FLYTRAP_TMP`; the worker wipes that folder when it starts. Running the worker on the camera's own network keeps that risk on site.
 - In file mode the source video is the operator's own file. FlyTrap reads it and does not copy it, but it does not delete it either.
 
 ## Human approval

@@ -11,7 +11,7 @@ flowchart LR
     subgraph worker["worker/run.py"]
         direction TB
         buf["Frame reader<br/>file, or 40 s ring buffer for RTSP"]
-        det["Detector (ml/flytrap_model.py)<br/>YOLO11n + ByteTrack actors,<br/>MOG2 motion and static-blob channels,<br/>gradient-boosted onset scorer"]
+        det["Detector (ml/flytrap_model.py)<br/>V-JEPA 2 action scores, linear heads:<br/>was it a dump, and when;<br/>then YOLO11n + MOG2 find the pile"]
         blur["Blur<br/>YOLO11n person + vehicle boxes,<br/>pixelate + Gaussian, in memory"]
         clip["Clip + still<br/>onset -10 s to +10 s, H.264 via ffmpeg"]
         outbox[("worker/outbox/<br/>blurred media, only if API is down")]
@@ -48,8 +48,8 @@ flowchart LR
 What each step does:
 
 - Frame reader. For a file, the detector reads the file directly and the worker then reads only the 20 s window around the alarm. For RTSP, the worker keeps the last 40 s of frames in memory and runs the detector every 10 s. Alarms within 60 s of the previous one are dropped as duplicates.
-- Detector. There is no separate motion gate in front of the model. Motion is one of the per-second feature channels: `ml/ft_features.py` samples about 4 frames per second, counts people, vehicles and carried bags with YOLO11n and ByteTrack, and runs a long-term and a short-term MOG2 background model to find a new object that appears where people were and then stays still. A gradient-boosted classifier scores each second, and the best second becomes the alarm if it clears a threshold chosen on camera-held-out folds. At most one alarm per video.
-- Blur. A second YOLO11n pass finds people, bicycles, cars, motorcycles, buses and trucks in every frame of the window. Each box is padded by 10%, pixelated and Gaussian-blurred.
+- Detector. Every second, a frozen V-JEPA 2 model scores a 4 s clip for 174 actions (dropping, putting down, throwing and so on). One linear head turns those scores into "this is a dump", and a second one finds the second it started. If the score clears a threshold chosen on camera-held-out folds, `ml/ft_features.py` (YOLO11n, ByteTrack and two MOG2 background models) finds the box of what was left behind. At most one alarm per video.
+- Blur. A second YOLO11n pass finds people, bicycles, cars, motorcycles, buses and trucks ten times a second, and each box also covers the half second before and after. Each box is padded by 10%, pixelated and Gaussian-blurred.
 - Clip and still. Blurred frames are piped to ffmpeg as raw video. The still is the blurred frame 10 s after onset, which shows the pile.
 - API. Validates the metadata against a schema, checks the MIME type and magic bytes of both files, caps sizes (50 MB clip, 5 MB still), and stores media under random names. Events start as `pending`.
 - Review. Approve and reject write the status change and an `audit_log` row in one transaction. Approve creates a ticket. Reject appends a line to `hard_negatives.jsonl` for retraining.
@@ -64,7 +64,7 @@ flowchart TB
     src["Raw frames<br/>(camera stream or operator's own video file)"]
     mem["Worker memory<br/>raw frames"]
     tmp["Temp file, RTSP only<br/>raw 40 s window,<br/>deleted in a finally block<br/>after each predict call"]
-    feat[("Feature cache<br/>counts, area fractions, one box per second<br/>no pixels")]
+    feat[("Features, memory only in live use<br/>action scores, counts, area fractions, one box per second<br/>no pixels")]
     blurred["Worker memory<br/>blurred frames"]
     out[("Stored: clips/*.mp4, clips/*.jpg,<br/>worker/outbox/ (blurred only)")]
     meta[("Stored: SQLite rows, audit_log,<br/>hard_negatives.jsonl (no pixels)")]
