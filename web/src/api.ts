@@ -79,7 +79,7 @@ export const newestFirst = (a: Event, b: Event) => b.onset_ts.localeCompare(a.on
 
 // Shared by the tickets list and the map pins so both show the same level.
 export type Level = 'high' | 'medium' | 'low'
-// Priority is hours waiting x size weight (1 to 3): high = a large pile after 8 h, or a small one after a day.
+// Priority is (hours waiting + 2) x size weight (1 to 3): a large pile starts at medium and is high after 6 h.
 export const priorityLevel = (p: number): Level => (p >= 24 ? 'high' : p >= 6 ? 'medium' : 'low')
 
 export function ago(ts: string, now = Date.now()): string {

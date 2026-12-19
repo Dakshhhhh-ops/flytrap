@@ -107,7 +107,7 @@ Cameras live in `api/cameras.json`, which the API loads at startup:
 | `GET /` | | serves the web build from `api/static/` |
 
 Rules:
-- Ticket `priority` = age_hours × size weight, with small=1, medium=2, large=3. Higher priority is picked up first.
+- Ticket `priority` = (age_hours + 2) × size weight, with small=1, medium=2, large=3. Higher priority is picked up first.
 - `median_minutes_dump_to_ticket` is the median of (ticket created_at − event onset_ts) over approved events.
 - Every approve and reject is written to an `audit_log` table: who, what, when, reason.
 

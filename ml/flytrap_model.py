@@ -136,6 +136,12 @@ class FlyTrapPredictor:
         y = [s for _, s in typed]
         self.kind = _linear(np.array([f for f, _ in typed]), y, 0.001) if len(set(y)) == 2 else None
 
+    def warm_up(self):
+        """Load the networks now rather than during the first live window."""
+        action_features._load()
+        if self.use_yolo:
+            ft_features._detector()
+
     def predict_window(self, video_path, shift):
         """Live use: predict() for a window that starts `shift` whole seconds after the last one (None: unrelated)."""
         known = self.window if shift is not None else ()

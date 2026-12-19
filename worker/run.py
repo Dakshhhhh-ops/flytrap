@@ -271,6 +271,8 @@ def process_rtsp(args, predictor, detect):
     RAW_TMP.mkdir(parents=True, exist_ok=True)
     for old in RAW_TMP.glob("*.mp4"):  # leftovers from a crash hold raw footage
         unlink_retry(old)
+    getattr(predictor, "warm_up", lambda: None)()  # before reading: loading takes longer than the stream can wait
+    detect(np.zeros((270, 480, 3), np.uint8))
     cap = cv2.VideoCapture(args.source)
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     stride = frame_stride(src_fps)
@@ -333,15 +335,23 @@ def process_rtsp(args, predictor, detect):
             continue
         alarm = alarms[0]
         onset_idx = int(alarm["onset_sec"] * fps)
-        if len(frames) - onset_idx < POST_SEC * fps:
-            continue  # wait for 10 s after onset; a later window will catch it
         onset_ts = now - timedelta(seconds=(len(frames) - onset_idx) / fps)
         if last_alarm and abs((onset_ts - last_alarm).total_seconds()) < DEDUP_SEC:
             continue
         last_alarm = onset_ts
+        short = onset_idx + int(POST_SEC * fps) - len(frames)
+        if short > 0:  # late in the window: wait for the rest of the clip, the next window may start after this dump
+            stop = time.monotonic() + 2 * POST_SEC
+            while n - end < short and time.monotonic() < stop:
+                time.sleep(0.1)
+            with lock:
+                if n - end <= len(buf):  # else the stream dropped or moved on too far: send the shorter clip
+                    frames += list(buf)[len(buf) - (n - end):][:short]
         lo = max(0, onset_idx - int(PRE_SEC * fps))
-        handle_alarm(alarm, frames[lo:onset_idx + int(POST_SEC * fps)], fps, onset_idx - lo, onset_ts,
-                     args, predictor, detect, "rtsp")
+        # in the background, so that the stream stays watched while the clip is blurred and sent
+        threading.Thread(target=handle_alarm, args=(
+            alarm, frames[lo:onset_idx + int(POST_SEC * fps)], fps, onset_idx - lo, onset_ts,
+            args, predictor, detect, "rtsp")).start()
 
 
 def main(argv=None):

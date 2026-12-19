@@ -26,6 +26,7 @@ MAX_STILL = 5 * 1024 * 1024
 MAX_BODY = MAX_CLIP + MAX_STILL + 64 * 1024  # both files plus the meta field and multipart overhead
 log = logging.getLogger("flytrap")
 SIZE_WEIGHT = {"small": 1, "medium": 2, "large": 3}
+HEAD_START = 2  # hours added to every age, so that size already counts for a dump that just happened
 CAMERAS = {c["camera_id"]: c for c in json.loads((API_DIR / "cameras.json").read_text())}
 
 SCHEMA = """
@@ -112,7 +113,7 @@ def ticket_out(r: sqlite3.Row) -> dict:
     return {"id": r["id"], "event_id": r["event_id"], "camera_id": r["camera_id"], "camera_name": c["name"],
             "lat": c["lat"], "lon": c["lon"], "size_estimate": r["size_estimate"], "still_url": f"/clips/{r['still']}", "status": r["status"],
             "created_at": r["created_at"], "closed_at": r["closed_at"],
-            "priority": round(age_hours * SIZE_WEIGHT[r["size_estimate"]], 3)}
+            "priority": round((age_hours + HEAD_START) * SIZE_WEIGHT[r["size_estimate"]], 3)}
 
 
 TICKET_SQL = """SELECT t.*, e.camera_id, e.size_estimate, e.still, e.onset_ts

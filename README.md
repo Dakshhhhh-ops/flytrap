@@ -19,7 +19,7 @@ Meanwhile the waste stays on the street until a resident complains. FlyTrap uses
 2. On an alarm, the worker cuts a clip from 10 s before to 10 s after the onset and a still of the pile. People, vehicles and anything else that moves are blurred in memory before anything is encoded.
 3. The worker posts the clip, still and metadata to the API, which stores them as a `pending` event in SQLite.
 4. A reviewer watches the clip in the review console and approves or rejects it (keys A and R), correcting the estimated pile size if it is wrong. Every decision goes into an audit log.
-5. An approved event becomes a cleanup ticket with the photo, location, confirmed size and a priority (age in hours times a size weight). It shows as a pin on the hotspot map.
+5. An approved event becomes a cleanup ticket with the photo, location, confirmed size and a priority (age in hours plus two, times a size weight). It shows as a pin on the hotspot map.
 6. A rejected event is appended to `hard_negatives.jsonl` as a "not dumping" example for that camera, for the next retraining.
 
 The detection method is not ours: it is the action branch of [watch-the-act-iwdd](https://github.com/angadbajwa23/watch-the-act-iwdd) by Kale and Bajwa, whose full system scores higher than our version. Our work is everything around it: turning an alarm into a blurred clip, a human decision, and a cleanup ticket.
@@ -156,7 +156,8 @@ On the 200 normal videos from unseen cameras (1.52 hours), FlyTrap raises 50 ala
 - The automatic size is a rough guess from the box around the pile, and the box can be wrong: in one test video it sat on treetops next to a large pile. The reviewer confirms or corrects the size, because it sets the ticket's priority.
 - The review console has no login. The API can require a shared token (`FLYTRAP_REVIEWER_TOKEN`), but the reviewer name is typed in, so the audit log records who claimed to act, not an authenticated identity. Put it behind your own authentication before real use.
 - SQLite and local files suit one site. A city-wide deployment would need a shared database and object storage.
-- Live RTSP mode is tested with a simulated stream, not a real camera. On an RTX 4050 laptop, checking a 40 s window took 26 s from scratch; later windows reuse the seconds already scored, which took 15 s in a test that included an alarm. Slower machines will skip parts of the stream, and the worker prints a warning when that happens.
+- A second dump within 60 s of the last alarm on the same camera is treated as the same event.
+- Live RTSP mode is tested with a simulated stream, not a real camera. On an RTX 4050 laptop, checking a 40 s window took 26 s from scratch; later windows reuse the seconds already scored, which took 15 s in a test that included an alarm. With other work running on the same laptop, windows with an alarm took 33 s and the worker fell behind. It then skips parts of the stream and prints a warning, so plan one machine per camera.
 - In RTSP mode the predictor reads a 40 s raw window from a temporary file that is deleted after each call. See [docs/privacy.md](docs/privacy.md).
 
 ## Data and citation

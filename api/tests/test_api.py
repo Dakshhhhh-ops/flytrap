@@ -53,7 +53,7 @@ def test_approve_flow(client):
 
     t = client.post(f"/api/events/{eid}/approve", json={"reviewer": "ana", "note": "ok"}).json()
     assert t["status"] == "open" and t["event_id"] == eid
-    assert t["priority"] == pytest.approx(6.0, abs=0.05)  # 2 h x large(3)
+    assert t["priority"] == pytest.approx(12.0, abs=0.05)  # (2 h + 2) x large(3)
     assert client.get("/api/events?status=pending").json() == []
     assert client.post(f"/api/events/{eid}/approve", json={"reviewer": "ana"}).status_code == 409
 
@@ -150,5 +150,5 @@ def test_reviewer_can_correct_the_size(client):
     eid = post(client, meta(hours_ago=2, size="small")).json()["id"]
     assert client.post(f"/api/events/{eid}/approve", json={"reviewer": "ana", "size": "huge"}).status_code == 422
     t = client.post(f"/api/events/{eid}/approve", json={"reviewer": "ana", "size": "large"}).json()
-    assert t["size_estimate"] == "large" and 5.9 < t["priority"] < 6.1
+    assert t["size_estimate"] == "large" and 11.9 < t["priority"] < 12.1
     assert main.query("SELECT note FROM audit_log")[0]["note"] == "[size small -> large]"
