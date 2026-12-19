@@ -52,7 +52,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-For CUDA, install the matching `torch` build from pytorch.org before the line above. The YOLO weights (`yolo11n.pt`) are downloaded by ultralytics on first use.
+For CUDA, install the matching `torch` build from pytorch.org before the line above. The YOLO weights (`yolo11n.pt`) and V-JEPA 2 (about 1.5 GB) are downloaded on first use.
 
 Run everything from the repository root.
 
@@ -71,11 +71,11 @@ For frontend development, run `npm run dev` in `web/` instead of building. Vite 
 ### Worker
 
 ```bash
-# file input, trained FlyTrap model
-python -m worker.run --camera cam-01 --source path/to/video.mp4 --weights path/to/flytrap.pkl
+# file input; uses the trained weights in ml/weights/flytrap.npz
+python -m worker.run --camera cam-01 --source path/to/video.mp4
 
 # RTSP input
-python -m worker.run --camera cam-01 --source rtsp://host/stream --weights path/to/flytrap.pkl
+python -m worker.run --camera cam-01 --source rtsp://host/stream
 
 # no trained model needed: background-subtraction baseline
 python -m worker.run --camera cam-01 --source path/to/video.mp4 --predictor framediff
@@ -88,7 +88,8 @@ If the API is unreachable after three tries, the event is saved under `worker/ou
 Get Mivia-IWDD-500 as described in [docs/data.md](docs/data.md) and point `MIVIA_ROOT` at it.
 
 ```bash
-python -m ml.train_flytrap --split train --out path/to/flytrap.pkl
+python -m ml.action_features              # V-JEPA 2 action scores, about 2.5 h on an RTX 4050; resumable
+python -m ml.train_flytrap --split train   # writes ml/weights/flytrap.npz
 python -m ml.bench --predictor flytrap --folds 5 --eval-test
 python -m ml.bench --predictor firstframe --folds 5 --eval-test
 python -m ml.bench --predictor framediff --folds 5 --eval-test
@@ -109,14 +110,18 @@ Every number here comes from `ml/bench.py` output saved in [ml/results/](ml/resu
 
 | Predictor | Split | Precision | Recall | F1 | Median onset error (s) | fps |
 |---|---|---|---|---|---|---|
-| FlyTrap | camera-disjoint CV | [TBD] | [TBD] | [TBD] | [TBD] | [TBD] |
-| FlyTrap | test | [TBD] | [TBD] | [TBD] | [TBD] | |
-| First-frame classifier | camera-disjoint CV | [TBD] | [TBD] | [TBD] | [TBD] | [TBD] |
-| Frame-difference baseline | camera-disjoint CV | [TBD] | [TBD] | [TBD] | [TBD] | [TBD] |
+| **FlyTrap** | camera-disjoint CV | 0.688 | 0.744 | **0.715** | 3.0 | 27 |
+| **FlyTrap** | test | 0.741 | 0.860 | **0.796** | 4.0 | |
+| First-frame classifier | camera-disjoint CV | 0.502 | 0.528 | 0.515 | 2.0 | 5670 |
+| First-frame classifier | test | 0.604 | 0.580 | 0.592 | 1.9 | |
+| Frame-difference baseline | camera-disjoint CV | 0.204 | 0.296 | 0.242 | 1.8 | 1670 |
+| Frame-difference baseline | test | 0.222 | 0.320 | 0.262 | 1.6 | |
 
-Hardware: [TBD]. Median minutes from dump to ticket in the demo: [TBD] (from `/api/stats`).
+The camera-disjoint score is the headline: no camera appears in both training and evaluation. The test split is easier, because 61 of its 100 videos come from camera sites also seen in training (counted by Kale and Bajwa). We compared three versions of the detector on the camera-disjoint folds and kept the best, so 0.715 may be slightly optimistic; nothing was tuned on the test split. Our first detector, built on object counts and motion, scored 0.475 and lost to the first-frame baseline ([results file](ml/results/flytrap-20261219-184949.json)).
 
-The IWDD 2026 winner scored 0.57 on a private test set we do not have, so we make no comparison with it. Details in [docs/model-card.md](docs/model-card.md).
+F1 varies a lot between folds, from 0.516 to 0.864. Hardware: RTX 4050 laptop GPU (6 GB), 1.0 GB peak GPU memory. Videos were resized to at most 960 px wide before training and testing. FlyTrap's fps is measured on 5 videos, close to real time for one camera.
+
+Kale and Bajwa's full system reports 0.808 on unseen cameras and 0.86 on this test split. We use only its action branch, so ours is simpler and scores lower. The IWDD 2026 winner scored 0.57 on a private test set we do not have, so we make no comparison with it. Details in [docs/model-card.md](docs/model-card.md).
 
 ## Limitations
 
@@ -134,7 +139,7 @@ FlyTrap is trained and evaluated on Mivia-IWDD-500 (https://github.com/MiviaLab/
 - A. Greco, A. Ricciardi, C. Sansone, B. Vento. Image and Vision Computing 174 (2026) 106125.
 - T. Bouwmans et al. Illegal waste dumping detection. WACV 2026 Workshops, pp. 539-548.
 
-The camera-disjoint protocol, camera groups, label fixes and scoring logic follow watch-the-act-iwdd by Kale and Bajwa (https://github.com/angadbajwa23/watch-the-act-iwdd, MIT licence, WACV 2027 Workshops). See [docs/data.md](docs/data.md).
+The camera-disjoint protocol, camera groups, label fixes, scoring logic, and the detector's action scores and onset decoding follow watch-the-act-iwdd by Kale and Bajwa (https://github.com/angadbajwa23/watch-the-act-iwdd, MIT licence, WACV 2027 Workshops). See [docs/data.md](docs/data.md).
 
 ## License
 
