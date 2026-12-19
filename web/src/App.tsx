@@ -173,7 +173,9 @@ function Card({ ev, active, size, waste, onFocus, onSize, onWaste, onDecide }: {
         <h2>{ev.camera_name}</h2>
         <dl>
           <div><dt>Onset</dt><dd>{fmtTime(ev.onset_ts)}</dd></div>
-          <div><dt>Confidence</dt><dd>{Math.round(ev.confidence * 100)}%</dd></div>
+          {ev.source === 'manual'
+            ? <div><dt>Reported by</dt><dd>A person, from a photo</dd></div>
+            : <div><dt>Confidence</dt><dd>{Math.round(ev.confidence * 100)}%</dd></div>}
           <div>
             <dt><label htmlFor={`s-${ev.id}`}>Size (correct if wrong)</label></dt>
             <dd>
@@ -236,10 +238,10 @@ function Tickets({ toast, reviewer }: { toast: (t: string) => void; reviewer: st
                 <tr>
                   <td><img src={t.still_url} alt={`Blurred still of dumped waste at ${t.camera_name}`} /></td>
                   <td>{t.camera_name}</td>
-                  <td>{t.size_estimate}</td>
-                  <td>{t.waste_type} → <strong>{t.destination}</strong></td>
-                  <td><span className={`badge ${priorityLevel(t.priority)}`}>{priorityLevel(t.priority)}</span> {t.priority.toFixed(1)}</td>
-                  <td title={fmtTime(t.created_at)}>{ago(t.created_at)}</td>
+                  <td data-label="Size">{t.size_estimate}</td>
+                  <td data-label="Waste">{t.waste_type} → <strong>{t.destination}</strong></td>
+                  <td data-label="Priority"><span className={`badge ${priorityLevel(t.priority)}`}>{priorityLevel(t.priority)}</span> {t.priority.toFixed(1)}</td>
+                  <td data-label="Created" title={fmtTime(t.created_at)}>{ago(t.created_at)}</td>
                   <td><button className="secondary" aria-expanded={closing === t.id} disabled={!reviewer} title={reviewer ? undefined : 'Enter your name in the review queue first'} onClick={() => setClosing(closing === t.id ? null : t.id)}>Mark cleaned up</button></td>
                 </tr>
                 {closing === t.id && (
@@ -264,14 +266,14 @@ function Tickets({ toast, reviewer }: { toast: (t: string) => void; reviewer: st
           <tbody>
             {done.map((t) => (
               <tr key={t.id}>
-                <td><img src={t.still_url} alt={`Waste at ${t.camera_name} before cleanup`} /></td>
-                <td>{t.after_url ? <img src={t.after_url} alt={`${t.camera_name} after cleanup`} /> : '–'}</td>
+                <td data-label="Before"><img src={t.still_url} alt={`Waste at ${t.camera_name} before cleanup`} /></td>
+                <td data-label="After">{t.after_url ? <img src={t.after_url} alt={`${t.camera_name} after cleanup`} /> : '–'}</td>
                 <td>{t.camera_name}</td>
-                <td>{t.waste_type}</td>
-                <td>{t.weight_kg == null ? '–' : `${t.weight_kg} kg`}</td>
-                <td>{t.recovered_kg == null ? '–' : `${t.recovered_kg} kg`}</td>
-                <td>{duration(t.onset_ts, t.closed_at!)}</td>
-                <td>{duration(t.created_at, t.closed_at!)}</td>
+                <td data-label="Waste">{t.waste_type}</td>
+                <td data-label="Removed">{t.weight_kg == null ? '–' : `${t.weight_kg} kg`}</td>
+                <td data-label="Recycled or reused">{t.recovered_kg == null ? '–' : `${t.recovered_kg} kg`}</td>
+                <td data-label="Dump to clean">{duration(t.onset_ts, t.closed_at!)}</td>
+                <td data-label="Ticket to clean">{duration(t.created_at, t.closed_at!)}</td>
               </tr>
             ))}
           </tbody>

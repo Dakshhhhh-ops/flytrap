@@ -13,6 +13,7 @@ export interface Event {
   onset_ts: string
   dump_type: 'static' | 'dynamic' | 'unknown'
   confidence: number
+  source: 'file' | 'rtsp' | 'manual'
   size_estimate: Size
   status: 'pending' | 'approved' | 'rejected'
   clip_url: string

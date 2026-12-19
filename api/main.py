@@ -111,7 +111,7 @@ def event_out(r: sqlite3.Row) -> dict:
     c = cam(r["camera_id"])
     return {"id": r["id"], "camera_id": r["camera_id"], "camera_name": c["name"], "lat": c["lat"], "lon": c["lon"],
             "onset_ts": r["onset_ts"], "dump_type": r["dump_type"], "confidence": r["confidence"],
-            "size_estimate": r["size_estimate"], "status": r["status"], "clip_url": f"/clips/{r['clip']}",
+            "size_estimate": r["size_estimate"], "source": r["source"], "status": r["status"], "clip_url": f"/clips/{r['clip']}",
             "still_url": f"/clips/{r['still']}", "created_at": r["created_at"], "reviewed_at": r["reviewed_at"]}
 
 
