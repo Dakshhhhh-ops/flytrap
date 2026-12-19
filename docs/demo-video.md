@@ -22,7 +22,7 @@ The film watches one street corner from a fixed, high view, like a street camera
 | 1:12-1:20 | Second staged clip: person walks past carrying a box. Queue stays empty | "Walking past with a box isn't dumping. No alert." (only if that is what happens) | app |
 | 1:20-1:58 | Real cleanup. Hands lifting, sorting, the scale. Music starts at the first lift. Phone: after photo, weight, recycled | "Then we took it outside. Five real piles, reported from photos, each with a ticket. We cleared them, sorted them and weighed them. A ticket won't close without a photo, a weight, and how much was recycled." | app |
 | 1:58-2:10 | Dealer's scale and slip, phone number covered. Worker's words as text or voice | "[W] kilos went to a scrap dealer. This is his slip." then the exact quote | slip |
-| 2:10-2:30 | Plain table, rows as spoken | "The detector follows published work by Kale and Bajwa. On cameras it never saw, it scores 0.72. Guessing the same second every time scores 0.55. It still flags one in four busy clips by mistake, so a person checks every one." | ml/results |
+| 2:10-2:30 | Plain table, rows as spoken | "The detector follows published work by Kale and Bajwa. On cameras it never saw, it scores 0.72. Guessing the same second every time scores 0.55. It still flags one in four busy clips by mistake, so a person checks every alarm." | ml/results |
 | 2:30-2:45 | Five places, before to after, one by one. Scale total. Last: corner 1, empty, people walking past. Name card | "Five piles. [Z] kilos. This corner is just a corner again." | results.py |
 
 ## If no pile is cleared
