@@ -1,5 +1,7 @@
 // Typed client for the FlyTrap API (docs/CONTRACT.md, API section).
 export type Size = 'small' | 'medium' | 'large'
+export const WASTE = ['mixed', 'mattress', 'furniture', 'e-waste', 'cardboard', 'construction'] as const
+export type Waste = typeof WASTE[number]
 export type RejectReason = 'not_dumping' | 'duplicate' | 'other'
 
 export interface Event {
@@ -31,6 +33,12 @@ export interface Ticket {
   status: 'open' | 'closed'
   created_at: string
   closed_at: string | null
+  onset_ts: string
+  waste_type: Waste
+  destination: 'recycle' | 'reuse' | 'landfill'
+  after_url: string | null
+  weight_kg: number | null
+  recovered_kg: number | null
   priority: number
 }
 
@@ -50,13 +58,15 @@ export interface Stats {
   rejected: number
   open_tickets: number
   median_minutes_dump_to_ticket: number | null
+  kg_removed: number
+  kg_recovered: number
+  median_hours_dump_to_clean: number | null
 }
 
 async function req<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, body === undefined ? undefined : {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    ...(body instanceof FormData ? { body } : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   })
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
   return res.json()
@@ -64,12 +74,19 @@ async function req<T>(path: string, body?: unknown): Promise<T> {
 
 export const api = {
   events: (status: Event['status']) => req<Event[]>(`/api/events?status=${status}`),
-  approve: (id: string, reviewer: string, size: Size) =>
-    req<Ticket>(`/api/events/${encodeURIComponent(id)}/approve`, { reviewer, size }),
+  approve: (id: string, reviewer: string, size: Size, waste_type: Waste) =>
+    req<Ticket>(`/api/events/${encodeURIComponent(id)}/approve`, { reviewer, size, waste_type }),
   reject: (id: string, reviewer: string, reason: RejectReason, note = '') =>
     req<unknown>(`/api/events/${encodeURIComponent(id)}/reject`, { reviewer, reason, note }),
-  tickets: (status: Ticket['status']) => req<Ticket[]>(`/api/tickets?status=${status}`),
-  closeTicket: (id: string, reviewer: string) => req<unknown>(`/api/tickets/${encodeURIComponent(id)}/close`, { reviewer }),
+  tickets: (status?: Ticket['status']) => req<Ticket[]>(`/api/tickets${status ? `?status=${status}` : ''}`),
+  closeTicket: (id: string, reviewer: string, after: Blob, weightKg: number, recoveredKg: number) => {
+    const f = new FormData()
+    f.set('reviewer', reviewer)
+    f.set('after', after, 'after.jpg')
+    f.set('weight_kg', String(weightKg))
+    f.set('recovered_kg', String(recoveredKg))
+    return req<Ticket>(`/api/tickets/${encodeURIComponent(id)}/close`, f)
+  },
   hotspots: () => req<Hotspot[]>('/api/hotspots'),
   stats: () => req<Stats>('/api/stats'),
 }
@@ -81,6 +98,22 @@ export const newestFirst = (a: Event, b: Event) => b.onset_ts.localeCompare(a.on
 export type Level = 'high' | 'medium' | 'low'
 // Priority is (hours waiting + 2) x size weight (1 to 3): a large pile starts at medium and is high after 6 h.
 export const priorityLevel = (p: number): Level => (p >= 24 ? 'high' : p >= 6 ? 'medium' : 'low')
+
+export function duration(from: string, to: string): string {
+  const h = Math.max(0, (Date.parse(to) - Date.parse(from)) / 3_600_000)
+  return h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} days`
+}
+
+/** Shrinks a phone photo and re-encodes it as JPEG, which also drops its GPS position and other metadata. */
+export async function cleanPhoto(file: File, max = 1280): Promise<Blob> {
+  const img = await createImageBitmap(file)
+  const k = Math.min(1, max / Math.max(img.width, img.height))
+  const c = document.createElement('canvas')
+  c.width = Math.round(img.width * k)
+  c.height = Math.round(img.height * k)
+  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height)
+  return new Promise((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error('could not read the photo'))), 'image/jpeg', 0.85))
+}
 
 export function ago(ts: string, now = Date.now()): string {
   const m = Math.max(0, Math.round((now - new Date(ts).getTime()) / 60000))

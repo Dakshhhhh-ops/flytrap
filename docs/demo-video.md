@@ -71,7 +71,7 @@ Narration is written to be read at a normal pace, about 150 words a minute. Read
   1. (0:35-0:45) Terminal on the left third, browser on the right two-thirds showing the empty review queue ("No pending events..."). Type and run the worker command on `demo/cam01_day_static.mp4`. Let the terminal print its progress lines.
   2. (0:45-0:55) Within about 5 s (the page polls every 5 s) the card appears in the queue with the count in the tab going to "Review queue (1)". Zoom in (in the edit) on the card: blurred clip playing, camera name, onset time, confidence, size, type.
   3. (0:55-1:05) Let the clip loop once so viewers see the person walk in blurred, the pile appear, and the person leave blurred.
-  4. (1:05-1:12) Press A. Toast: "Approved, ticket created: ...". Stats bar: Approved goes up by one, Open tickets goes up by one.
+  4. (1:05-1:12) Press A. First set the waste type. Toast: "Approved, ticket created: ...". Stats bar: Open tickets goes up by one.
   5. (1:12-1:20) Click "Tickets": the new ticket with the blurred still, size and priority. Click "Map": the pin at the camera location.
   6. (1:20-1:25) Quick cut: worker run on `demo/cam01_day_negative.mp4`, queue stays empty.
 - On-screen text: "Staged footage filmed by our team" (whole segment, small, top-left), then "Worker finds the dump" / "Reviewer presses A" / "Ticket + map pin" / "Walk-past: no alert".

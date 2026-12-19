@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ago, api, byPriority, newestFirst, priorityLevel, type Event, type RejectReason, type Size, type Stats, type Ticket } from './api'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { ago, api, byPriority, cleanPhoto, duration, newestFirst, priorityLevel, WASTE, type Event, type RejectReason, type Size, type Stats, type Ticket, type Waste } from './api'
 import MapView from './MapView'
 
 type Tab = 'queue' | 'map' | 'tickets'
@@ -16,6 +16,9 @@ export default function App() {
   const [reviewer, setReviewer] = useState(() => localStorage.getItem('flytrap.reviewer') ?? '')
   const [idx, setIdx] = useState(0)
   const [sizes, setSizes] = useState<Record<string, Size>>({}) // corrections to the automatic size, by event
+  const [wastes, setWastes] = useState<Record<string, Waste>>({})
+
+  const decided = useRef(new Set<string>()) // a poll that began before a decision must not bring the card back
 
   const toast = useCallback((text: string) => {
     const id = Date.now() + Math.random()
@@ -26,7 +29,7 @@ export default function App() {
   const poll = useCallback(async () => {
     try {
       const [ev, st] = await Promise.all([api.events('pending'), api.stats()])
-      setEvents(ev.sort(newestFirst))
+      setEvents(ev.filter((e) => !decided.current.has(e.id)).sort(newestFirst))
       setStats(st)
       setDown(false)
     } catch {
@@ -45,17 +48,19 @@ export default function App() {
 
   const decide = useCallback(
     async (ev: Event, reason?: RejectReason) => {
+      decided.current.add(ev.id)
       setEvents((l) => l && l.filter((e) => e.id !== ev.id)) // optimistic
       try {
         if (reason) await api.reject(ev.id, reviewer, reason)
-        else await api.approve(ev.id, reviewer, sizes[ev.id] ?? ev.size_estimate)
+        else await api.approve(ev.id, reviewer, sizes[ev.id] ?? ev.size_estimate, wastes[ev.id] ?? 'mixed')
         toast(reason ? `Rejected (${reason.replace('_', ' ')}): ${ev.camera_name}` : `Approved, ticket created: ${ev.camera_name}`)
       } catch (e) {
+        decided.current.delete(ev.id)
         setEvents((l) => (l && !l.some((x) => x.id === ev.id) ? [...l, ev].sort(newestFirst) : l))
         toast(`Could not save decision for ${ev.camera_name}: ${(e as Error).message}`)
       }
     },
-    [reviewer, sizes, toast],
+    [reviewer, sizes, wastes, toast],
   )
 
   useEffect(() => {
@@ -106,7 +111,8 @@ export default function App() {
               <ol className="queue">
                 {list.map((ev, i) => (
                   <Card key={ev.id} ev={ev} active={i === cur} onFocus={() => setIdx(i)} onDecide={decide}
-                    size={sizes[ev.id] ?? ev.size_estimate} onSize={(s) => setSizes((m) => ({ ...m, [ev.id]: s }))} />
+                    size={sizes[ev.id] ?? ev.size_estimate} onSize={(s) => setSizes((m) => ({ ...m, [ev.id]: s }))}
+                    waste={wastes[ev.id] ?? 'mixed'} onWaste={(w) => setWastes((m) => ({ ...m, [ev.id]: w }))} />
                 ))}
               </ol>
             </>
@@ -124,13 +130,13 @@ export default function App() {
 }
 
 function StatsBar({ stats }: { stats: Stats | null }) {
-  const m = stats?.median_minutes_dump_to_ticket
+  const h = stats?.median_hours_dump_to_clean
   const items: [string, string | number][] = [
     ['Pending', stats?.pending ?? '–'],
-    ['Approved', stats?.approved ?? '–'],
-    ['Rejected', stats?.rejected ?? '–'],
     ['Open tickets', stats?.open_tickets ?? '–'],
-    ['Median dump → ticket', m == null ? '–' : `${Math.round(m)} min`],
+    ['Waste removed', stats ? `${stats.kg_removed} kg` : '–'],
+    ['Recycled or reused', stats ? `${stats.kg_recovered} kg` : '–'],
+    ['Median dump → clean', h == null ? '–' : h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} days`],
   ]
   return (
     <dl className="stats">
@@ -150,8 +156,8 @@ function ReviewerForm({ onSave }: { onSave: (name: string) => void }) {
   )
 }
 
-function Card({ ev, active, size, onFocus, onSize, onDecide }: {
-  ev: Event; active: boolean; size: Size; onFocus: () => void; onSize: (s: Size) => void; onDecide: (ev: Event, reason?: RejectReason) => void
+function Card({ ev, active, size, waste, onFocus, onSize, onWaste, onDecide }: {
+  ev: Event; active: boolean; size: Size; onFocus: () => void; onSize: (s: Size) => void; waste: Waste; onWaste: (w: Waste) => void; onDecide: (ev: Event, reason?: RejectReason) => void
 }) {
   const [reason, setReason] = useState<RejectReason>('not_dumping')
   return (
@@ -178,7 +184,14 @@ function Card({ ev, active, size, onFocus, onSize, onDecide }: {
               </select>
             </dd>
           </div>
-          <div><dt>Type</dt><dd>{ev.dump_type}</dd></div>
+          <div>
+            <dt><label htmlFor={`w-${ev.id}`}>Waste type</label></dt>
+            <dd>
+              <select id={`w-${ev.id}`} value={waste} onChange={(e) => onWaste(e.target.value as Waste)}>
+                {WASTE.map((w) => <option key={w} value={w}>{w[0].toUpperCase() + w.slice(1)}</option>)}
+              </select>
+            </dd>
+          </div>
         </dl>
         <div className="actions">
           <button className="primary" onClick={() => onDecide(ev)}>Approve</button>
@@ -198,43 +211,103 @@ function Card({ ev, active, size, onFocus, onSize, onDecide }: {
 function Tickets({ toast, reviewer }: { toast: (t: string) => void; reviewer: string }) {
   const [tickets, setTickets] = useState<Ticket[] | null>(null)
   const [err, setErr] = useState(false)
+  const [closing, setClosing] = useState<string | null>(null)
 
+  const load = useCallback(() => api.tickets().then((t) => { setTickets(t); setErr(false) }, () => setErr(true)), [])
   useEffect(() => {
-    const load = () => api.tickets('open').then((t) => { setTickets(t); setErr(false) }, () => setErr(true))
     load()
     const t = setInterval(load, 5000)
     return () => clearInterval(t)
-  }, [])
+  }, [load])
 
-  const close = async (t: Ticket) => {
-    setTickets((l) => l && l.filter((x) => x.id !== t.id))
+  if (tickets === null) return <p className="empty">{err ? 'Could not load tickets.' : 'Loading…'}</p>
+  if (tickets.length === 0) return <p className="empty">No tickets yet. Approve a clip in the review queue to create one.</p>
+  const open = tickets.filter((t) => t.status === 'open').sort(byPriority)
+  const done = tickets.filter((t) => t.status === 'closed').sort((a, b) => b.closed_at!.localeCompare(a.closed_at!))
+  return (
+    <>
+      {open.length === 0 ? <p>No open tickets.</p> : (
+        <table className="tickets">
+          <caption>Open cleanup tickets, highest priority first</caption>
+          <thead><tr><th scope="col">Pile</th><th scope="col">Camera</th><th scope="col">Size</th><th scope="col">Waste</th><th scope="col">Priority</th><th scope="col">Created</th><th scope="col"><span className="sr">Action</span></th></tr></thead>
+          <tbody>
+            {open.map((t) => (
+              <Fragment key={t.id}>
+                <tr>
+                  <td><img src={t.still_url} alt={`Blurred still of dumped waste at ${t.camera_name}`} /></td>
+                  <td>{t.camera_name}</td>
+                  <td>{t.size_estimate}</td>
+                  <td>{t.waste_type} → <strong>{t.destination}</strong></td>
+                  <td><span className={`badge ${priorityLevel(t.priority)}`}>{priorityLevel(t.priority)}</span> {t.priority.toFixed(1)}</td>
+                  <td title={fmtTime(t.created_at)}>{ago(t.created_at)}</td>
+                  <td><button className="secondary" aria-expanded={closing === t.id} disabled={!reviewer} title={reviewer ? undefined : 'Enter your name in the review queue first'} onClick={() => setClosing(closing === t.id ? null : t.id)}>Mark cleaned up</button></td>
+                </tr>
+                {closing === t.id && (
+                  <tr><td colSpan={7}>
+                    <CloseForm ticket={t} onSave={async (photo, kg, recovered) => {
+                      const r = await api.closeTicket(t.id, reviewer, photo, kg, recovered)
+                      setTickets((l) => l && l.map((x) => (x.id === r.id ? r : x)))
+                      setClosing(null)
+                      toast(`Cleaned up: ${kg} kg removed at ${t.camera_name}`)
+                    }} />
+                  </td></tr>
+                )}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {done.length > 0 && (
+        <table className="tickets done">
+          <caption>Cleaned up</caption>
+          <thead><tr><th scope="col">Before</th><th scope="col">After</th><th scope="col">Camera</th><th scope="col">Waste</th><th scope="col">Removed</th><th scope="col">Recycled or reused</th><th scope="col">Dump to clean</th><th scope="col">Ticket to clean</th></tr></thead>
+          <tbody>
+            {done.map((t) => (
+              <tr key={t.id}>
+                <td><img src={t.still_url} alt={`Waste at ${t.camera_name} before cleanup`} /></td>
+                <td>{t.after_url ? <img src={t.after_url} alt={`${t.camera_name} after cleanup`} /> : '–'}</td>
+                <td>{t.camera_name}</td>
+                <td>{t.waste_type}</td>
+                <td>{t.weight_kg == null ? '–' : `${t.weight_kg} kg`}</td>
+                <td>{t.recovered_kg == null ? '–' : `${t.recovered_kg} kg`}</td>
+                <td>{duration(t.onset_ts, t.closed_at!)}</td>
+                <td>{duration(t.created_at, t.closed_at!)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
+  )
+}
+
+function CloseForm({ ticket, onSave }: { ticket: Ticket; onSave: (photo: Blob, kg: number, recovered: number) => Promise<void> }) {
+  const [photo, setPhoto] = useState<File | null>(null)
+  const [kg, setKg] = useState('')
+  const [recovered, setRecovered] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
     try {
-      await api.closeTicket(t.id, reviewer)
-      toast(`Ticket closed: ${t.camera_name}`)
-    } catch (e) {
-      setTickets((l) => (l ? [...l, t] : [t]))
-      toast(`Could not close ticket for ${t.camera_name}: ${(e as Error).message}`)
+      await onSave(await cleanPhoto(photo!), Number(kg), Number(recovered))
+    } catch (x) {
+      setError(`Could not save: ${(x as Error).message}`)
+      setBusy(false)
     }
   }
 
-  if (tickets === null) return <p className="empty">{err ? 'Could not load tickets.' : 'Loading…'}</p>
-  if (tickets.length === 0) return <p className="empty">No open tickets. Approve a clip in the review queue to create one.</p>
   return (
-    <table className="tickets">
-      <caption>Open cleanup tickets, highest priority first</caption>
-      <thead><tr><th scope="col">Pile</th><th scope="col">Camera</th><th scope="col">Size</th><th scope="col">Priority</th><th scope="col">Created</th><th scope="col"><span className="sr">Action</span></th></tr></thead>
-      <tbody>
-        {[...tickets].sort(byPriority).map((t) => (
-          <tr key={t.id}>
-            <td><img src={t.still_url} alt={`Blurred still of dumped waste at ${t.camera_name}`} /></td>
-            <td>{t.camera_name}</td>
-            <td>{t.size_estimate}</td>
-            <td><span className={`badge ${priorityLevel(t.priority)}`}>{priorityLevel(t.priority)}</span> {t.priority.toFixed(1)}</td>
-            <td title={fmtTime(t.created_at)}>{ago(t.created_at)}</td>
-            <td><button className="secondary" disabled={!reviewer} title={reviewer ? undefined : 'Enter your name in the review queue first'} onClick={() => close(t)}>Mark cleaned up</button></td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <form className="close" onSubmit={submit}>
+      <p>Suggested destination for {ticket.waste_type} waste: <strong>{ticket.destination}</strong>. Keep people and number plates out of the photo, it is not blurred.</p>
+      <label>After photo <input type="file" accept="image/*" required onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>
+      <label>Weight removed (kg) <input type="number" min="0.1" max="20000" step="any" required value={kg} onChange={(e) => setKg(e.target.value)} /></label>
+      <label>Of that, recycled or reused (kg) <input type="number" min="0" max={kg || undefined} step="any" required value={recovered} onChange={(e) => setRecovered(e.target.value)} /></label>
+      <button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save cleanup'}</button>
+      {error && <p role="alert">{error}</p>}
+    </form>
   )
 }

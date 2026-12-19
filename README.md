@@ -13,14 +13,31 @@ Oakland spent nearly $12 million cleaning up illegal dumping in fiscal year 2024
 
 Meanwhile the waste stays on the street until a resident complains. FlyTrap uses the same cameras for the part that works: finding the dump quickly and getting it picked up. It does not try to identify anyone.
 
+### What cameras could reach in Oakland
+
+We checked this against the city's public 311 data ([script](scripts/oakland_311.py), [results](docs/oakland-311.json)). Camera spots are picked from one year of dumping reports (Dec 2024 to Nov 2025) and scored on the next (Dec 2025 to Nov 2026, 22,126 reports), so they get no benefit of hindsight:
+
+| Cameras | Share of next year's reports within 30 m | Within 50 m |
+|---|---|---|
+| 10 | 1.4% | 2.2% |
+| 50 | 6.4% | 8.1% |
+| 200 | 15.7% | 20.7% |
+
+Fifty cameras would have had about 1,400 to 1,800 reported piles in view, before counting what the detector misses. Dumping in Oakland is spread out, so cameras cover hotspots, not the city.
+
+The same data shows how slow cleanup is. The median report took 3 days to close in the year to Nov 2024, and 24 days in the year to Nov 2026. That wait starts after someone reports the pile, so faster detection alone does not fix it. This is why FlyTrap's ticket carries a photo, a size, a waste type and a destination, and stays open until someone proves the spot is clean.
+
+These are estimates. 311 counts reports, not dumps; it does not say how long a pile lay there before the report; "closed" is the city's status, not proof of cleanup; and a camera within 30 m may still have its view blocked.
+
 ## How it works
 
 1. The worker reads a video file or an RTSP stream and runs the detector, which answers two questions: was something dumped, and at what second.
 2. On an alarm, the worker cuts a clip from 10 s before to 10 s after the onset and a still of the pile. People, vehicles and anything else that moves are blurred in memory before anything is encoded.
 3. The worker posts the clip, still and metadata to the API, which stores them as a `pending` event in SQLite.
-4. A reviewer watches the clip in the review console and approves or rejects it (keys A and R), correcting the estimated pile size if it is wrong. Every decision goes into an audit log.
-5. An approved event becomes a cleanup ticket with the photo, location, confirmed size and a priority (age in hours plus two, times a size weight). It shows as a pin on the hotspot map.
-6. A rejected event is appended to `hard_negatives.jsonl` as a "not dumping" example for that camera, for the next retraining.
+4. A reviewer watches the clip in the review console and approves or rejects it (keys A and R), correcting the estimated pile size if it is wrong and choosing the waste type. Every decision goes into an audit log.
+5. An approved event becomes a cleanup ticket with the photo, location, confirmed size and a priority (age in hours plus two, times a size weight). It shows as a pin on the hotspot map, with a suggested destination: recycle, reuse or landfill.
+6. A ticket closes only with proof: a photo of the cleaned spot, the weight removed, and how much of it was recycled or reused. The console totals these.
+7. A rejected event is appended to `hard_negatives.jsonl` as a "not dumping" example for that camera, for the next retraining.
 
 The detection method is not ours: it is the action branch of [watch-the-act-iwdd](https://github.com/angadbajwa23/watch-the-act-iwdd) by Kale and Bajwa, whose full system scores higher than our version. Our work is everything around it: turning an alarm into a blurred clip, a human decision, and a cleanup ticket.
 
@@ -89,6 +106,12 @@ A file does not say when it was filmed, so the worker treats it as a recording t
 
 Add `--min-confidence 0.8` for far fewer false alarms at the cost of missed dumps (see Results).
 
+Waste that no camera saw can be reported from a photo, which is blurred the same way:
+
+```bash
+python -m worker.report --photo pile.jpg --camera cam-01 --since 2026-12-15T09:00 --size medium
+```
+
 If the API is unreachable after three tries, the event is saved under `worker/outbox/` (already blurred). Resend with `python -m worker.run --flush-outbox`.
 
 ### Training and benchmark
@@ -155,6 +178,7 @@ On the 200 normal videos from unseen cameras (1.52 hours), FlyTrap raises 50 ala
 - Blurring is not complete. A person or vehicle that stands still and is never recognised stays visible: in one night test video, a parked delivery scooter was not blurred. The reviewer should reject any clip that shows someone identifiable. Blurring can also cover waste lying next to a person or vehicle.
 - The automatic size is a rough guess from the box around the pile, and the box can be wrong: in one test video it sat on treetops next to a large pile. The reviewer confirms or corrects the size, because it sets the ticket's priority.
 - The review console has no login. The API can require a shared token (`FLYTRAP_REVIEWER_TOKEN`), but the reviewer name is typed in, so the audit log records who claimed to act, not an authenticated identity. Put it behind your own authentication before real use.
+- Weights and recycled amounts are typed in by the crew, and the suggested destination is a fixed rule per waste type; local recycling rules come first. The after photo is not blurred.
 - SQLite and local files suit one site. A city-wide deployment would need a shared database and object storage.
 - A second dump within 60 s of the last alarm on the same camera is treated as the same event.
 - Live RTSP mode is tested with a simulated stream, not a real camera. On an RTX 4050 laptop, checking a 40 s window took 26 s from scratch; later windows reuse the seconds already scored, which took 15 s in a test that included an alarm. With other work running on the same laptop, windows with an alarm took 33 s and the worker fell behind. It then skips parts of the stream and prints a warning, so plan one machine per camera.

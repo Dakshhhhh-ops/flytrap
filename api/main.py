@@ -27,13 +27,18 @@ MAX_BODY = MAX_CLIP + MAX_STILL + 64 * 1024  # both files plus the meta field an
 log = logging.getLogger("flytrap")
 SIZE_WEIGHT = {"small": 1, "medium": 2, "large": 3}
 HEAD_START = 2  # hours added to every age, so that size already counts for a dump that just happened
+# where each kind of waste should go; what really happened is recorded as recovered_kg when the ticket is closed
+DESTINATION = {"mattress": "recycle", "e-waste": "recycle", "cardboard": "recycle", "construction": "recycle",
+               "furniture": "reuse", "mixed": "landfill"}
+WasteType = Literal["mattress", "e-waste", "cardboard", "construction", "furniture", "mixed"]
 CAMERAS = {c["camera_id"]: c for c in json.loads((API_DIR / "cameras.json").read_text())}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, camera_id TEXT, onset_ts TEXT, onset_sec REAL,
   dump_type TEXT, confidence REAL, bbox TEXT, size_estimate TEXT, source TEXT, model TEXT,
   clip TEXT, still TEXT, status TEXT, created_at TEXT, reviewed_at TEXT);
-CREATE TABLE IF NOT EXISTS tickets (id TEXT PRIMARY KEY, event_id TEXT, status TEXT, created_at TEXT, closed_at TEXT);
+CREATE TABLE IF NOT EXISTS tickets (id TEXT PRIMARY KEY, event_id TEXT, status TEXT, created_at TEXT, closed_at TEXT,
+  waste_type TEXT, after_photo TEXT, weight_kg REAL, recovered_kg REAL);
 CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, who TEXT, what TEXT, event_id TEXT,
   reason TEXT, note TEXT, at TEXT);
 """
@@ -47,7 +52,7 @@ class Meta(BaseModel):
     confidence: float = Field(ge=0, le=1)
     bbox: Optional[list[float]] = Field(default=None, min_length=4, max_length=4)
     size_estimate: Literal["small", "medium", "large"]
-    source: Literal["file", "rtsp"]
+    source: Literal["file", "rtsp", "manual"]
     model: str = Field(max_length=64)
 
 
@@ -58,6 +63,7 @@ class Approve(BaseModel):
 
 class ApproveSized(Approve):
     size: Optional[Literal["small", "medium", "large"]] = None  # the reviewer's correction of the automatic estimate
+    waste_type: WasteType = "mixed"
 
 
 class Reject(Approve):
@@ -82,6 +88,10 @@ def db() -> sqlite3.Connection:
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
+    have = {r["name"] for r in con.execute("PRAGMA table_info(tickets)")}
+    for col in ("waste_type TEXT", "after_photo TEXT", "weight_kg REAL", "recovered_kg REAL"):
+        if col.split()[0] not in have:  # database made before cleanups were recorded
+            con.execute(f"ALTER TABLE tickets ADD COLUMN {col}")
     return con
 
 
@@ -112,7 +122,10 @@ def ticket_out(r: sqlite3.Row) -> dict:
     age_hours = max(0.0, (end - parse(r["onset_ts"])).total_seconds() / 3600)
     return {"id": r["id"], "event_id": r["event_id"], "camera_id": r["camera_id"], "camera_name": c["name"],
             "lat": c["lat"], "lon": c["lon"], "size_estimate": r["size_estimate"], "still_url": f"/clips/{r['still']}", "status": r["status"],
-            "created_at": r["created_at"], "closed_at": r["closed_at"],
+            "onset_ts": r["onset_ts"], "created_at": r["created_at"], "closed_at": r["closed_at"],
+            "waste_type": r["waste_type"] or "mixed", "destination": DESTINATION[r["waste_type"] or "mixed"],
+            "after_url": f"/clips/{r['after_photo']}" if r["after_photo"] else None,
+            "weight_kg": r["weight_kg"], "recovered_kg": r["recovered_kg"],
             "priority": round((age_hours + HEAD_START) * SIZE_WEIGHT[r["size_estimate"]], 3)}
 
 
@@ -255,7 +268,7 @@ def get_event(eid: str):
 
 
 def review(eid: str, status: str, who: str, reason: Optional[str], note: str, ticket: Optional[str] = None,
-           size: Optional[str] = None) -> str:
+           size: Optional[str] = None, waste_type: Optional[str] = None) -> str:
     """Atomic: only a still-pending event changes; status, audit row and ticket commit together."""
     was = get_row(eid)["size_estimate"]  # 404 if unknown
     if size and size != was:
@@ -271,7 +284,8 @@ def review(eid: str, status: str, who: str, reason: Optional[str], note: str, ti
             con.execute("INSERT INTO audit_log (who, what, event_id, reason, note, at) VALUES (?,?,?,?,?,?)",
                         (who, status, eid, reason, note, ts))
             if ticket:
-                con.execute("INSERT INTO tickets VALUES (?,?,?,?,?)", (ticket, eid, "open", ts, None))
+                con.execute("INSERT INTO tickets (id, event_id, status, created_at, waste_type) VALUES (?,?,?,?,?)",
+                            (ticket, eid, "open", ts, waste_type))
     finally:
         con.close()
     return ts
@@ -280,7 +294,7 @@ def review(eid: str, status: str, who: str, reason: Optional[str], note: str, ti
 @app.post("/api/events/{eid}/approve", dependencies=[reviewer_auth])
 def approve(eid: str, body: ApproveSized):
     tid = uuid.uuid4().hex
-    review(eid, "approved", body.reviewer, None, body.note, ticket=tid, size=body.size)
+    review(eid, "approved", body.reviewer, None, body.note, ticket=tid, size=body.size, waste_type=body.waste_type)
     return ticket_out(query(TICKET_SQL + " WHERE t.id = ?", (tid,))[0])
 
 
@@ -303,27 +317,33 @@ def list_tickets(status: Optional[Literal["open", "closed"]] = None):
     return sorted((ticket_out(r) for r in query(sql, args)), key=lambda t: -t["priority"])
 
 
-class Close(BaseModel):
-    reviewer: str = Field(default="unknown", min_length=1, max_length=100)
-    note: str = Field(default="", max_length=2000)
-
-
 @app.post("/api/tickets/{tid}/close", dependencies=[reviewer_auth])
-def close_ticket(tid: str, body: Optional[Close] = None):
-    body, ts = body or Close(), now()
-    con = db()
+def close_ticket(tid: str, after: UploadFile = File(...), weight_kg: float = Form(gt=0, le=20000),
+                 recovered_kg: float = Form(ge=0), reviewer: str = Form(min_length=1, max_length=100),
+                 note: str = Form("", max_length=2000)):
+    """Needs proof: a photo of the cleaned spot, the weight removed, and how much of it was recycled or reused."""
+    if recovered_kg > weight_kg:
+        raise HTTPException(422, "recovered_kg cannot be more than weight_kg")
+    if not query("SELECT 1 FROM tickets WHERE id = ? AND status = 'open'", (tid,)):
+        raise HTTPException(404, "open ticket not found")
+    photo = read_upload(after, "image/jpeg", lambda b: b[:3] == b"\xff\xd8\xff", MAX_STILL)
+    name, = save_uploads([(photo, "jpg", "mjpeg")])
+    ts, n, con = now(), 0, db()
     try:
         with con:
-            row = con.execute("SELECT event_id FROM tickets WHERE id = ? AND status = 'open'", (tid,)).fetchone()
-            n = con.execute("UPDATE tickets SET status = 'closed', closed_at = ? WHERE id = ? AND status = 'open'",
-                            (ts, tid)).rowcount
+            n = con.execute("UPDATE tickets SET status = 'closed', closed_at = ?, after_photo = ?, weight_kg = ?, "
+                            "recovered_kg = ? WHERE id = ? AND status = 'open'",
+                            (ts, name, weight_kg, recovered_kg, tid)).rowcount
             if n:
-                con.execute("INSERT INTO audit_log (who, what, event_id, reason, note, at) VALUES (?,?,?,?,?,?)",
-                            (body.reviewer, "ticket_closed", row["event_id"], tid, body.note, ts))
+                con.execute("INSERT INTO audit_log (who, what, event_id, reason, note, at) "
+                            "SELECT ?, 'ticket_closed', event_id, id, ?, ? FROM tickets WHERE id = ?",
+                            (reviewer, f"{note} [{weight_kg:g} kg, {recovered_kg:g} kg recovered]".strip(), ts, tid))
     finally:
         con.close()
+        if not n:
+            (CLIPS / name).unlink(missing_ok=True)
     if not n:
-        raise HTTPException(404, "open ticket not found")
+        raise HTTPException(404, "open ticket not found")  # someone else closed it meanwhile
     return ticket_out(query(TICKET_SQL + " WHERE t.id = ?", (tid,))[0])
 
 
@@ -348,9 +368,14 @@ def stats():
     open_n = query("SELECT COUNT(*) AS n FROM tickets WHERE status = 'open'")[0]["n"]
     gaps = [(parse(r["created_at"]) - parse(r["onset_ts"])).total_seconds() / 60
             for r in query(TICKET_SQL + " WHERE e.status = 'approved'")]
+    done = query(TICKET_SQL + " WHERE t.status = 'closed'")
+    clean = [(parse(r["closed_at"]) - parse(r["onset_ts"])).total_seconds() / 3600 for r in done]
     return {"pending": counts.get("pending", 0), "approved": counts.get("approved", 0),
             "rejected": counts.get("rejected", 0), "open_tickets": open_n,
-            "median_minutes_dump_to_ticket": round(statistics.median(gaps), 2) if gaps else None}
+            "median_minutes_dump_to_ticket": round(statistics.median(gaps), 2) if gaps else None,
+            "kg_removed": round(sum(r["weight_kg"] or 0 for r in done), 1),
+            "kg_recovered": round(sum(r["recovered_kg"] or 0 for r in done), 1),
+            "median_hours_dump_to_clean": round(statistics.median(clean), 2) if clean else None}
 
 
 @app.get("/clips/{name}")

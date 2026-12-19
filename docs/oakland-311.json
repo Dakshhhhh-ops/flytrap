@@ -1,0 +1,83 @@
+{
+ "source": "https://data.oaklandca.gov/resource/quth-gb8e.csv",
+ "downloaded": "2026-12-19T22:50:32",
+ "years": [
+  {
+   "from": "2023-12",
+   "to_before": "2024-12",
+   "reports": 24325,
+   "with_location": 24205,
+   "closed": 24287,
+   "median_days": 3.2,
+   "p90_days": 12.1
+  },
+  {
+   "from": "2024-12",
+   "to_before": "2025-12",
+   "reports": 24620,
+   "with_location": 24552,
+   "closed": 24598,
+   "median_days": 28.9,
+   "p90_days": 148.8
+  },
+  {
+   "from": "2025-12",
+   "to_before": "2026-12",
+   "reports": 22126,
+   "with_location": 22089,
+   "closed": 21404,
+   "median_days": 23.9,
+   "p90_days": 122.2
+  }
+ ],
+ "coverage": [
+  {
+   "cameras": 10,
+   "view_radius_m": 30,
+   "share_of_next_year_reports": 0.0139,
+   "share_of_same_year_reports": 0.0255
+  },
+  {
+   "cameras": 50,
+   "view_radius_m": 30,
+   "share_of_next_year_reports": 0.064,
+   "share_of_same_year_reports": 0.0888
+  },
+  {
+   "cameras": 100,
+   "view_radius_m": 30,
+   "share_of_next_year_reports": 0.1012,
+   "share_of_same_year_reports": 0.1421
+  },
+  {
+   "cameras": 200,
+   "view_radius_m": 30,
+   "share_of_next_year_reports": 0.1571,
+   "share_of_same_year_reports": 0.2219
+  },
+  {
+   "cameras": 10,
+   "view_radius_m": 50,
+   "share_of_next_year_reports": 0.0217,
+   "share_of_same_year_reports": 0.03
+  },
+  {
+   "cameras": 50,
+   "view_radius_m": 50,
+   "share_of_next_year_reports": 0.0813,
+   "share_of_same_year_reports": 0.1103
+  },
+  {
+   "cameras": 100,
+   "view_radius_m": 50,
+   "share_of_next_year_reports": 0.1357,
+   "share_of_same_year_reports": 0.1799
+  },
+  {
+   "cameras": 200,
+   "view_radius_m": 50,
+   "share_of_next_year_reports": 0.207,
+   "share_of_same_year_reports": 0.2826
+  }
+ ]
+}

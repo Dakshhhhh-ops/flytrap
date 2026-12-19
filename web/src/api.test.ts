@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { ago, api, byPriority, priorityLevel, type Ticket } from './api'
+import { ago, api, byPriority, duration, priorityLevel, type Ticket } from './api'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -25,6 +25,11 @@ test('tickets sort by priority desc', () => {
 
 test('priority level does not depend on the other tickets', () => {
   expect([24, 6, 1.3].map(priorityLevel)).toEqual(['high', 'medium', 'low'])
+})
+
+test('duration switches from minutes to hours to days', () => {
+  const t = '2026-12-10T00:00:00Z'
+  expect(['2026-12-10T00:30:00Z', '2026-12-10T05:30:00Z', '2026-12-15T00:00:00Z'].map((e) => duration(t, e))).toEqual(['30 min', '5.5 h', '5.0 days'])
 })
 
 test('ago formats minutes, hours and days', () => {

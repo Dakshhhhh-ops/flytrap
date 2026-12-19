@@ -217,3 +217,18 @@ def test_rtsp_alarm_late_in_the_window_is_sent_with_its_full_clip(tmp_path, monk
     (frames, onset_idx), = sent
     ids = [int(f[0, 0, 0]) * 256 + int(f[0, 0, 1]) for f in frames]
     assert onset_idx == 10 and len(ids) == 20 and ids == list(range(ids[0], ids[0] + 20))  # 1 s each side, no gap
+
+
+def test_photo_report_is_blurred_and_marked_manual(tmp_path):
+    from worker.report import report
+    photo = np.full((H, W, 3), 90, np.uint8)
+    x1, y1, x2, y2 = PERSON
+    photo[y1:y2, x1:x2] = checker(y2 - y1, x2 - x1)[..., None]
+    cv2.imwrite(str(tmp_path / "p.png"), photo)
+    seen = []
+    ok = httpx.Client(transport=httpx.MockTransport(lambda r: seen.append(r.read()) or httpx.Response(200, json={"id": "e"})))
+    since = datetime(2026, 12, 15, tzinfo=timezone.utc)
+    assert report(str(tmp_path / "p.png"), "cam-01", since, "small", "http://api.test", stub_detect, ok) == "e"
+    assert b'"source": "manual"' in seen[0] and b"2026-12-15T00:00:00+00:00" in seen[0]
+    jpg = seen[0][seen[0].index(b"\xff\xd8\xff"):]
+    assert person_var(cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)) < 0.05 * person_var(photo)

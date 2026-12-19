@@ -12,6 +12,7 @@ FlyTrap is built to get waste picked up, not to identify the person who left it.
 | `flytrap.db`, table `tickets` | Event id, status, created and closed times | No |
 | `flytrap.db`, table `audit_log` | Reviewer name, decision, event id, reason, note, time | No |
 | `hard_negatives.jsonl` | Rejected event id, camera, onset second, clip file name, reason, time | No |
+| `clips/*.jpg` (after photo) | Photo of the cleaned spot, uploaded by the crew. The console drops its GPS and other metadata | No; the form asks to keep people and plates out |
 | `worker/outbox/` | Blurred clip, still and metadata, only while the API is unreachable | Yes, blurred |
 | Feature caches (training and benchmark only; the worker does not write them) | Action scores, per-second counts and area fractions, one box per second | No |
 

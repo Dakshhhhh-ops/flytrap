@@ -70,7 +70,7 @@ Form fields:
     "confidence": 0.83,
     "bbox": [x, y, w, h],
     "size_estimate": "small|medium|large",
-    "source": "file|rtsp",
+    "source": "file|rtsp|manual",
     "model": "flytrap-v1"
   }
   ```
@@ -97,12 +97,12 @@ Cameras live in `api/cameras.json`, which the API loads at startup:
 | `POST /api/events` | as above | creates an event with status `pending` |
 | `GET /api/events?status=pending\|approved\|rejected` | | list of `{id, camera_id, camera_name, lat, lon, onset_ts, dump_type, confidence, size_estimate, status, clip_url, still_url, created_at, reviewed_at}` |
 | `GET /api/events/{id}` | | one event |
-| `POST /api/events/{id}/approve` | `{"reviewer": "name", "note": "...", "size": "small\|medium\|large"}` (`size` optional: corrects the estimate) | status `approved`, creates a ticket, returns the ticket |
+| `POST /api/events/{id}/approve` | `{"reviewer": "name", "note": "...", "size": "small\|medium\|large"}` (`size` optional: corrects the estimate; also optional `waste_type`: `mixed` (default), `mattress`, `furniture`, `e-waste`, `cardboard` or `construction`) | status `approved`, creates a ticket, returns the ticket |
 | `POST /api/events/{id}/reject` | `{"reviewer": "name", "reason": "not_dumping\|duplicate\|other", "note": "..."}` | status `rejected`; the event id is appended to `hard_negatives.jsonl` |
-| `GET /api/tickets?status=open\|closed` | | list of `{id, event_id, camera_id, camera_name, lat, lon, size_estimate, still_url, status, created_at, closed_at, priority}` |
-| `POST /api/tickets/{id}/close` | | status `closed` |
+| `GET /api/tickets?status=open\|closed` | | list of `{id, event_id, camera_id, camera_name, lat, lon, size_estimate, waste_type, destination, still_url, after_url, weight_kg, recovered_kg, status, onset_ts, created_at, closed_at, priority}` |
+| `POST /api/tickets/{id}/close` | multipart: `after` (JPEG), `weight_kg`, `recovered_kg`, `reviewer`, optional `note` | status `closed`; `recovered_kg` is the part recycled or reused |
 | `GET /api/hotspots` | | per camera: `{camera_id, name, lat, lon, approved_count, open_tickets, last_event_ts}` |
-| `GET /api/stats` | | `{pending, approved, rejected, open_tickets, median_minutes_dump_to_ticket}` |
+| `GET /api/stats` | | `{pending, approved, rejected, open_tickets, median_minutes_dump_to_ticket, kg_removed, kg_recovered, median_hours_dump_to_clean}` |
 | `GET /clips/{file}` | | serves stored media |
 | `GET /` | | serves the web build from `api/static/` |
 

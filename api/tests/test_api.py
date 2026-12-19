@@ -44,6 +44,11 @@ def post(client, m, clip=("c.mp4", MP4, "video/mp4"), still=("s.jpg", JPG, "imag
     return client.post("/api/events", data={"meta": json.dumps(m)}, files={"clip": clip, "still": still})
 
 
+def close(client, tid, weight=40, recovered=25, photo=JPG, who="ana", **kw):
+    return client.post(f"/api/tickets/{tid}/close", data={"reviewer": who, "weight_kg": weight, "recovered_kg": recovered},
+                       files={"after": ("a.jpg", photo, "image/jpeg")}, **kw)
+
+
 def test_approve_flow(client):
     eid = post(client, meta(hours_ago=2, size="large")).json()["id"]
     pending = client.get("/api/events?status=pending").json()
@@ -61,7 +66,7 @@ def test_approve_flow(client):
     assert s["approved"] == 1 and s["open_tickets"] == 1
     assert s["median_minutes_dump_to_ticket"] == pytest.approx(120, abs=1)
 
-    assert client.post(f"/api/tickets/{t['id']}/close").json()["status"] == "closed"
+    assert close(client, t["id"]).json()["status"] == "closed"
     assert client.get("/api/tickets?status=open").json() == []
 
 
@@ -111,8 +116,8 @@ def test_tokens(client, monkeypatch):
     assert client.post(f"/api/events/{eid}/approve", json=body, headers={"Authorization": "Bearer w1"}).status_code == 401
     assert client.post(f"/api/events/{eid}/reject", json={**body, "reason": "other"}).status_code == 401
     t = client.post(f"/api/events/{eid}/approve", json=body, headers=rev).json()
-    assert client.post(f"/api/tickets/{t['id']}/close").status_code == 401
-    assert client.post(f"/api/tickets/{t['id']}/close", headers=rev).status_code == 200
+    assert close(client, t["id"]).status_code == 401
+    assert close(client, t["id"], headers=rev).status_code == 200
 
 
 def test_body_limit_before_parsing(client):
@@ -141,7 +146,7 @@ def test_review_is_atomic_and_close_is_audited(client, monkeypatch):
 
     eid2 = post(client, meta()).json()["id"]
     t = client.post(f"/api/events/{eid2}/approve", json={"reviewer": "ana"}).json()
-    assert client.post(f"/api/tickets/{t['id']}/close", json={"reviewer": "cy"}).status_code == 200
+    assert close(client, t["id"], who="cy").status_code == 200
     audit = [tuple(a) for a in main.query("SELECT who, what, event_id FROM audit_log ORDER BY id")]
     assert audit == [("ana", "approved", eid2), ("cy", "ticket_closed", eid2)]
 
@@ -152,3 +157,29 @@ def test_reviewer_can_correct_the_size(client):
     t = client.post(f"/api/events/{eid}/approve", json={"reviewer": "ana", "size": "large"}).json()
     assert t["size_estimate"] == "large" and 11.9 < t["priority"] < 12.1
     assert main.query("SELECT note FROM audit_log")[0]["note"] == "[size small -> large]"
+
+
+def test_cleanup_needs_proof_and_counts_the_waste(client):
+    eid = post(client, meta(hours_ago=5)).json()["id"]
+    t = client.post(f"/api/events/{eid}/approve", json={"reviewer": "ana", "waste_type": "mattress"}).json()
+    assert (t["waste_type"], t["destination"], t["after_url"]) == ("mattress", "recycle", None)
+    assert client.post(f"/api/tickets/{t['id']}/close", data={"reviewer": "a", "weight_kg": 5, "recovered_kg": 0}).status_code == 422
+    assert close(client, t["id"], weight=0).status_code == 422
+    assert close(client, t["id"], weight=float("nan")).status_code == 422
+    assert close(client, t["id"], weight=10, recovered=11).status_code == 422
+    assert close(client, t["id"], photo=b"not a photo").status_code == 415
+    assert client.get("/api/stats").json()["kg_removed"] == 0
+    done = close(client, t["id"], weight=40, recovered=25).json()
+    assert client.get(done["after_url"]).content == JPG
+    s = client.get("/api/stats").json()
+    assert (s["kg_removed"], s["kg_recovered"]) == (40, 25) and s["median_hours_dump_to_clean"] == pytest.approx(5, abs=0.05)
+    assert close(client, t["id"]).status_code == 404
+    assert len(list(main.CLIPS.iterdir())) == 3  # clip, still, one after photo
+
+
+def test_old_database_is_upgraded(client):
+    import sqlite3
+    con = sqlite3.connect(main.DB)
+    con.execute("CREATE TABLE tickets (id TEXT PRIMARY KEY, event_id TEXT, status TEXT, created_at TEXT, closed_at TEXT)")
+    con.commit(), con.close()
+    assert client.get("/api/stats").json()["kg_removed"] == 0
