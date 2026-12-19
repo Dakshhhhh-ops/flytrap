@@ -48,7 +48,7 @@ def test_approve_flow(client):
     eid = post(client, meta(hours_ago=2, size="large")).json()["id"]
     pending = client.get("/api/events?status=pending").json()
     assert [e["id"] for e in pending] == [eid]
-    assert pending[0]["camera_name"] == "Demo cam 1"
+    assert pending[0]["camera_name"] == main.CAMERAS["cam-01"]["name"]
     assert client.get(pending[0]["clip_url"]).content == MP4
 
     t = client.post(f"/api/events/{eid}/approve", json={"reviewer": "ana", "note": "ok"}).json()

@@ -114,7 +114,7 @@ Rules:
 ## Web (review console)
 
 - Queue: pending events, newest first. Each card shows the blurred clip (autoplay muted loop), camera, onset time, confidence, size, an Approve button and a Reject button with a reason. Keyboard shortcuts: A = approve, R = reject, J/K = next/previous.
-- Map: MapLibre with a free OSM raster style, no API key. Hotspot circles are sized by approved_count. Open tickets are pins, coloured by priority.
+- Map: MapLibre with the free OpenFreeMap style (OSM data), no API key. Hotspot circles are sized by approved_count. Open tickets are pins, coloured by priority.
 - Tickets: a list sorted by priority, with a close button.
 - Stats bar from `/api/stats`.
 - Accessible: real buttons, focus states, alt text, readable contrast.
