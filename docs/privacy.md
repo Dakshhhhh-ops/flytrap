@@ -37,7 +37,7 @@ Nothing leaves the review queue without a person. An event is created as `pendin
 
 Every approve and reject writes one `audit_log` row in the same transaction as the status change: who, what, which event, reason, note and when. The log is append-only in the application; there is no endpoint to edit or delete it.
 
-The current console has no login, and the reviewer name is typed in. Before real use, put the console behind the city's single sign-on and take the reviewer name from the authenticated session.
+Set `FLYTRAP_REVIEWER_TOKEN` and the console needs that access code to show clips and tickets or to accept a decision. It is one shared code, off by default, and the reviewer name is typed in. Before real use, put the console behind the city's single sign-on and take the reviewer name from the authenticated session.
 
 ## Retention
 

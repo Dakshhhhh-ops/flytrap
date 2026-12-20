@@ -73,20 +73,23 @@ export interface Stats {
 /** The public demo (`npm run build:demo`): no server, see demo.ts. */
 export const DEMO = import.meta.env.MODE === 'demo'
 
+export class Locked extends Error {}
+
 async function req<T>(path: string, body?: unknown): Promise<T> {
   if (DEMO) return (await import('./demo')).answer(path, body) as T
   const code = sessionStorage.getItem('flytrap.code') // kept for this tab only
   const auth: Record<string, string> = code ? { Authorization: `Bearer ${code}` } : {}
-  const res = await fetch(path, body === undefined ? undefined : {
+  const res = await fetch(path, body === undefined ? { headers: auth } : {
     method: 'POST',
     ...(body instanceof FormData ? { headers: auth, body } : { headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   })
-  if (res.status === 401) throw new Error('wrong or missing access code. Press "change" next to your name to enter it')
+  if (res.status === 401) throw new Locked('wrong or missing access code')
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
   return res.json()
 }
 
 export const api = {
+  login: () => req<unknown>('/api/login', {}), // lets <video> and <img> load the clips
   events: (status: Event['status']) => req<Event[]>(`/api/events?status=${status}`),
   approve: (id: string, reviewer: string, size: Size, waste_type: Waste) =>
     req<Ticket>(`/api/events/${encodeURIComponent(id)}/approve`, { reviewer, size, waste_type }),

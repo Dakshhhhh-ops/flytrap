@@ -11,9 +11,9 @@ Context that lowers some risks: the README starts uvicorn without `--host`, so i
 
 **This review is from 9 December 2026 and its line numbers refer to the code of that day.** Status on 20 December:
 
-- Fixed: C1 (only blurred or drawn events are seeded), C2 and H2 (optional worker and reviewer tokens), H3 (oversized uploads refused from the header), M1 (ffprobe check), M2, M3, M4, M5 (own temp folder, wiped at start), M6 (plain arrays, no pickle), L4 (OpenFreeMap).
+- Fixed: C1 (only blurred or drawn events are seeded), C2 and H2 (optional worker and reviewer tokens), H3 (oversized uploads refused from the header), M1 (ffprobe check), M2, M3, M4, M5 (own temp folder, wiped at start), M6 (plain arrays, no pickle), L2 (clips and lists need the reviewer token once it is set), L4 (OpenFreeMap).
 - Improved, not solved: H1. Blurring now covers movers and missed frames, but it still has gaps, listed in [privacy.md](privacy.md).
-- Open: the tokens are off unless set and the reviewer name is typed in (H2), Python packages are not pinned (M7), RTSP credentials on the command line (L1), media readable by anyone who can reach the API (L2), no automatic deletion (L3).
+- Open: the tokens are off unless set and the reviewer name is typed in (H2), Python packages are not pinned (M7), RTSP credentials on the command line (L1), no automatic deletion (L3).
 
 Findings are ranked by severity.
 

@@ -95,6 +95,7 @@ Cameras live in `api/cameras.json`, which the API loads at startup:
 | Method and path | Request | Response / effect |
 |---|---|---|
 | `GET /api/health` | | `{"ok": true}` |
+| `POST /api/login` | | `{"ok": true}`; sets a cookie that lets the browser load clips |
 | `POST /api/events` | as above | creates an event with status `pending` |
 | `GET /api/events?status=pending\|approved\|rejected` | | list of `{id, camera_id, camera_name, lat, lon, onset_ts, dump_type, confidence, size_estimate, source, status, clip_url, still_url, created_at, reviewed_at}` |
 | `GET /api/events/{id}` | | one event |
@@ -106,6 +107,8 @@ Cameras live in `api/cameras.json`, which the API loads at startup:
 | `GET /api/stats` | | `{pending, approved, rejected, open_tickets, median_minutes_dump_to_ticket, kg_removed, kg_recovered, median_hours_dump_to_clean, cleanups, still_clean}` |
 | `GET /clips/{file}` | | serves stored media |
 | `GET /` | | serves the web build from `api/static/` |
+
+Access: with `FLYTRAP_REVIEWER_TOKEN` set, every route except `/api/health`, `POST /api/events` and the web build needs `Authorization: Bearer <token>`; `/clips` also accepts the login cookie. `POST /api/events` needs `FLYTRAP_WORKER_TOKEN` in the same way.
 
 Rules:
 - Ticket `priority` = (age_hours + 2) × size weight, with small=1, medium=2, large=3, doubled for mattresses and cardboard (`keep_dry`), because recyclers can refuse them wet. Higher priority is picked up first.

@@ -156,6 +156,20 @@ def test_tokens(client, monkeypatch):
     assert close(client, t["id"], headers=rev).status_code == 200
 
 
+def test_clips_and_lists_need_the_reviewer_token(client, monkeypatch):
+    post(client, meta())
+    clip = client.get("/api/events").json()[0]["clip_url"]
+    monkeypatch.setenv("FLYTRAP_REVIEWER_TOKEN", "r1")
+    rev = {"Authorization": "Bearer r1"}
+    for path in (clip, "/api/events", "/api/tickets", "/api/hotspots", "/api/stats"):
+        assert client.get(path).status_code == 401 and client.get(path, headers=rev).status_code == 200
+    assert client.post("/api/login").status_code == 401 and not client.cookies
+    r = client.post("/api/login", headers=rev)
+    assert r.status_code == 200 and "r1" not in r.headers["set-cookie"] and "HttpOnly" in r.headers["set-cookie"]
+    assert client.get(clip).status_code == 200  # a <video> sends only the cookie
+    assert client.get("/api/events").status_code == 401  # which opens nothing but the clips
+
+
 def test_body_limit_before_parsing(client):
     big = b"\x00" * (main.MAX_BODY + 1)
     r = client.post("/api/events", content=big, headers={"Content-Type": "multipart/form-data; boundary=x"})

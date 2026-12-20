@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { ago, api, byPriority, cleanPhoto, days, DEMO, duration, newestFirst, priorityLevel, WASTE, type Event, type RejectReason, type Size, type Stats, type Ticket, type Waste } from './api'
+import { ago, api, byPriority, cleanPhoto, days, DEMO, duration, Locked, newestFirst, priorityLevel, WASTE, type Event, type RejectReason, type Size, type Stats, type Ticket, type Waste } from './api'
 import MapView from './MapView'
 
 type Tab = 'queue' | 'map' | 'tickets'
@@ -12,6 +12,7 @@ export default function App() {
   const [events, setEvents] = useState<Event[] | null>(null)
   const [stats, setStats] = useState<Stats | null>(null)
   const [down, setDown] = useState(false)
+  const [locked, setLocked] = useState(false) // the server wants an access code we do not have
   const [toasts, setToasts] = useState<Toast[]>([])
   const [reviewer, setReviewer] = useState(() => localStorage.getItem('flytrap.reviewer') ?? (DEMO ? 'Demo visitor' : ''))
   const [idx, setIdx] = useState(0)
@@ -33,8 +34,10 @@ export default function App() {
       setEvents(ev.filter((e) => !decided.current.has(e.id)).sort(newestFirst))
       setStats(st)
       setDown(false)
-    } catch {
-      setDown(true)
+      setLocked(false)
+    } catch (e) {
+      setLocked(e instanceof Locked)
+      setDown(!(e instanceof Locked))
     }
   }, [])
 
@@ -105,8 +108,14 @@ export default function App() {
       {down && <p className="banner" role="alert">API unreachable. Retrying every 5 seconds.</p>}
 
       <main>
-        {tab === 'queue' && (
-          !reviewer ? <ReviewerForm onSave={(n) => { localStorage.setItem('flytrap.reviewer', n); setReviewer(n) }} />
+        {(locked || (tab === 'queue' && !reviewer)) && <ReviewerForm name0={reviewer} locked={locked} onSave={async (n) => {
+          if (!DEMO) await api.login()
+          localStorage.setItem('flytrap.reviewer', n)
+          setReviewer(n)
+          poll()
+        }} />}
+        {!locked && tab === 'queue' && (
+          !reviewer ? null
           : events === null ? <p className="empty">{down ? 'Waiting for the API…' : 'Loading…'}</p>
           : list.length === 0 ? <p className="empty">No pending events. New detections will appear here automatically.</p>
           : (
@@ -122,8 +131,8 @@ export default function App() {
             </>
           )
         )}
-        {tab === 'map' && <MapView />}
-        {tab === 'tickets' && <Tickets toast={toast} reviewer={reviewer} onChange={poll} />}
+        {!locked && tab === 'map' && <MapView />}
+        {!locked && tab === 'tickets' && <Tickets toast={toast} reviewer={reviewer} onChange={poll} />}
       </main>
 
       <div className="toasts" aria-live="polite" role="status">
@@ -150,25 +159,31 @@ function StatsBar({ stats }: { stats: Stats | null }) {
   )
 }
 
-function ReviewerForm({ onSave }: { onSave: (name: string) => void }) {
-  const [name, setName] = useState('')
+function ReviewerForm({ name0, locked, onSave }: { name0: string; locked: boolean; onSave: (name: string) => Promise<void> }) {
+  const [name, setName] = useState(name0)
+  const [error, setError] = useState('')
   const [code, setCode] = useState('')
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
     if (code) sessionStorage.setItem('flytrap.code', code)
     else sessionStorage.removeItem('flytrap.code')
-    onSave(name.trim())
+    try {
+      await onSave(name.trim())
+    } catch (x) {
+      setError(x instanceof Locked ? 'That access code is not right.' : `Could not sign in: ${(x as Error).message}`)
+    }
   }
   return (
     <form className="reviewer" onSubmit={submit}>
       <label htmlFor="rv">Your name (recorded with every decision)</label>
       <input id="rv" value={name} onChange={(e) => setName(e.target.value)} autoFocus required />
       {!DEMO && <>
-        <label htmlFor="rc">Access code (only if your team set one)</label>
+        <label htmlFor="rc">{locked ? 'Access code' : 'Access code (only if your team set one)'}</label>
         <input id="rc" type="password" autoComplete="current-password" value={code} onChange={(e) => setCode(e.target.value)} />
       </>}
       <button className="primary" type="submit">Start reviewing</button>
+      {error && <p role="alert">{error}</p>}
     </form>
   )
 }

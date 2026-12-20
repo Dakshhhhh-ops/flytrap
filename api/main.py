@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import json
 import logging
@@ -11,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Cookie, Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -166,6 +167,19 @@ def require_token(env: str):
 worker_auth, reviewer_auth = require_token("FLYTRAP_WORKER_TOKEN"), require_token("FLYTRAP_REVIEWER_TOKEN")
 
 
+def media_key() -> str:
+    """What the browser shows to load clips: derived from the reviewer token, so the cookie never holds the token."""
+    return hmac.new(os.environ.get("FLYTRAP_REVIEWER_TOKEN", "").encode(), b"media", hashlib.sha256).hexdigest()
+
+
+def media_auth(flytrap_media: str = Cookie(""), authorization: str = Header("")):
+    """<video> and <img> cannot send a header, so clips also accept the cookie from /api/login."""
+    tok = os.environ.get("FLYTRAP_REVIEWER_TOKEN", "")
+    if tok and not (hmac.compare_digest(flytrap_media.encode(), media_key().encode())
+                    or hmac.compare_digest(authorization.encode(), f"Bearer {tok}".encode())):
+        raise HTTPException(401, "missing or wrong token")
+
+
 class BodyLimit:
     """Refuse oversized event uploads from the Content-Length header, before the multipart parser spools them.
     The server (h11/httptools) rejects a body longer than its Content-Length, so the header is binding."""
@@ -189,6 +203,13 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http
 
 @app.get("/api/health")
 def health():
+    return {"ok": True}
+
+
+@app.post("/api/login", dependencies=[reviewer_auth])
+def login(request: Request, response: Response):
+    response.set_cookie("flytrap_media", media_key(), path="/clips", httponly=True, samesite="strict",
+                        secure=request.url.scheme == "https")
     return {"ok": True}
 
 
@@ -266,7 +287,7 @@ def create_event(meta: str = Form(...), clip: UploadFile = File(...), still: Upl
     return {"id": eid}
 
 
-@app.get("/api/events")
+@app.get("/api/events", dependencies=[reviewer_auth])
 def list_events(status: Optional[Literal["pending", "approved", "rejected"]] = None):
     sql, args = "SELECT * FROM events", ()
     if status:
@@ -281,7 +302,7 @@ def get_row(eid: str) -> sqlite3.Row:
     return rows[0]
 
 
-@app.get("/api/events/{eid}")
+@app.get("/api/events/{eid}", dependencies=[reviewer_auth])
 def get_event(eid: str):
     return event_out(get_row(eid))
 
@@ -328,7 +349,7 @@ def reject(eid: str, body: Reject):
     return event_out(r)
 
 
-@app.get("/api/tickets")
+@app.get("/api/tickets", dependencies=[reviewer_auth])
 def list_tickets(status: Optional[Literal["open", "closed"]] = None):
     sql, args = TICKET_SQL, ()
     if status:
@@ -366,7 +387,7 @@ def close_ticket(tid: str, after: UploadFile = File(...), weight_kg: float = For
     return ticket_out(query(TICKET_SQL + " WHERE t.id = ?", (tid,))[0])
 
 
-@app.get("/api/hotspots")
+@app.get("/api/hotspots", dependencies=[reviewer_auth])
 def hotspots():
     stats = {r["camera_id"]: r for r in query(
         """SELECT e.camera_id, SUM(e.status = 'approved') AS approved_count,
@@ -381,7 +402,7 @@ def hotspots():
     return out
 
 
-@app.get("/api/stats")
+@app.get("/api/stats", dependencies=[reviewer_auth])
 def stats():
     counts = {r["status"]: r["n"] for r in query("SELECT status, COUNT(*) AS n FROM events GROUP BY status")}
     open_n = query("SELECT COUNT(*) AS n FROM tickets WHERE status = 'open'")[0]["n"]
@@ -398,12 +419,12 @@ def stats():
             "median_hours_dump_to_clean": round(statistics.median(clean), 2) if clean else None}
 
 
-@app.get("/clips/{name}")
+@app.get("/clips/{name}", dependencies=[Depends(media_auth)])
 def clip_file(name: str):
     p = CLIPS / name
     if Path(name).name != name or not p.is_file():
         raise HTTPException(404, "not found")
-    return FileResponse(p, headers={"X-Content-Type-Options": "nosniff"})
+    return FileResponse(p, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private"})
 
 
 if (API_DIR / "static" / "index.html").is_file():
