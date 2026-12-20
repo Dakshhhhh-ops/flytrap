@@ -11,7 +11,7 @@ Each annotation gives a label, the onset time of the dump in seconds (`-1` for n
 
 The videos are not in this repository and are not redistributed. Download them from the links in the MIVIA repository, accept the organisers' usage terms, and point `MIVIA_ROOT` at the folder that contains `train/` and `test/`. `ml/data.py` also accepts the original folder names (`TRAINING_SET`, `VALIDATION_SET`, `TEST_SET`).
 
-Demo clips shown in the console are staged by the team and are not from the dataset.
+The demo scenes in the console are drawn by `api/seed.py` and are not from the dataset.
 
 ### Citation
 
@@ -39,7 +39,7 @@ FlyTrap therefore:
 
 - leads with camera-disjoint numbers, and labels the official test split as the easier one it is,
 - runs a first-frame baseline on the same folds (`ml/baselines.py`, `FirstFrameClassifier`). Ours uses a frozen ResNet-18 instead of their SigLIP2 so it runs offline on a 6 GB GPU, so its score will not match 0.687 exactly,
-- decides from action scores (dropping, putting down, throwing) and not from the scene's appearance.
+- decides from action scores (dropping, putting down, throwing), how many people are around and whether something new stays behind, and never from a picture of the scene. The people count can still act as a shortcut; [model-card.md](model-card.md) measures how much.
 
 The IWDD 2026 winner's 0.57 was measured on a private test set that we do not have, so we do not compare with it.
 

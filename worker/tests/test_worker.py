@@ -162,28 +162,36 @@ def test_read_window_shrinks_large_fast_video(tmp_path):
 
 
 class Stream:
+    """Frames numbered 1, 2, 3... Never goes past `limit`, so a test decides how far the stream has got, not the clock."""
+    limit = float("inf")
+
     def __init__(self, _):
-        self.i = 0
+        self.i = Stream.i = 0
 
     def get(self, _):
         return 10.0
 
     def read(self):
         time.sleep(0.005)
-        self.i += 1
+        while self.i >= Stream.limit:
+            time.sleep(0.005)
+        self.i = Stream.i = self.i + 1
         return True, np.full((32, 32, 3), divmod(self.i, 256) + (0,), np.uint8)
 
 
 def test_rtsp_keeps_reading_while_the_detector_is_busy(tmp_path, monkeypatch):
     """A slow detector must get the newest frames next time, not fall further behind the stream."""
     read_at = []
+    monkeypatch.setattr(Stream, "limit", float("inf"))
 
     class Slow:
         def predict(self, path):
             read_at.append(time.perf_counter())
             if len(read_at) == 2:
                 raise KeyboardInterrupt
-            time.sleep(1.5)
+            busy_until, stop = Stream.i + 150, time.monotonic() + 60
+            while Stream.i < busy_until and time.monotonic() < stop:
+                time.sleep(0.01)
             return []
 
     last = []
@@ -194,7 +202,7 @@ def test_rtsp_keeps_reading_while_the_detector_is_busy(tmp_path, monkeypatch):
                         lambda *a: SimpleNamespace(write=lambda f: last.append(int(f[0, 0, 0]) * 256 + int(f[0, 0, 1])), release=lambda: None)}))
     with pytest.raises(KeyboardInterrupt):
         run.process_rtsp(SimpleNamespace(source="rtsp://x", camera="cam-01", api="", min_confidence=0.0), Slow(), stub_detect)
-    assert max(b - a for a, b in zip(last, last[1:])) > 100  # 1.5 s of stream went by; the second window skipped ahead
+    assert max(b - a for a, b in zip(last, last[1:])) > 100  # 150 frames went by; the second window skipped ahead
     assert list((tmp_path / "raw").iterdir()) == []
 
 
@@ -207,13 +215,20 @@ def test_rtsp_alarm_late_in_the_window_is_sent_with_its_full_clip(tmp_path, monk
             self.calls += 1
             if self.calls == 2:
                 raise KeyboardInterrupt
+            Stream.limit = 48  # the last frame the clip needs
             return [{"onset_sec": 3.8, "confidence": 0.9, "bbox": None, "dump_type": "static"}]
 
     sent = []
+    monkeypatch.setattr(Stream, "limit", 40)  # exactly the first window
+
+    def got(alarm, frames, fps, onset_idx, *a):
+        sent.append((frames, onset_idx))
+        Stream.limit = float("inf")
+
     monkeypatch.setattr(run, "RAW_TMP", tmp_path / "raw")
     for k, v in {"RTSP_BUFFER_SEC": 4.0, "RTSP_STEP_SEC": 1.0, "PRE_SEC": 1.0, "POST_SEC": 1.0}.items():
         monkeypatch.setattr(run, k, v)
-    monkeypatch.setattr(run, "handle_alarm", lambda alarm, frames, fps, onset_idx, *a: sent.append((frames, onset_idx)))
+    monkeypatch.setattr(run, "handle_alarm", got)
     monkeypatch.setattr(run, "cv2", SimpleNamespace(**{**vars(cv2), "VideoCapture": Stream, "VideoWriter":
                         lambda *a: SimpleNamespace(write=lambda f: None, release=lambda: None)}))
     with pytest.raises(KeyboardInterrupt):

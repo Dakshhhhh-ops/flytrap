@@ -1,57 +1,62 @@
 # FlyTrap
 
-Cameras already see illegal dumps the moment they happen. FlyTrap finds the dump in CCTV footage, blurs the people and vehicles in it, and puts a short clip in front of a sanitation reviewer. One click turns it into a cleanup ticket on a hotspot map.
+**Cities point cameras at dumping spots to fine people. FlyTrap uses them to get the mattress picked up while it can still be recycled, then checks that the corner stays clean.**
+
+[**Try the live demo**](https://dakshhhhh-ops.github.io/flytrap/) (drawn scenes, nothing to install) · [Model card](docs/model-card.md) · [Privacy](docs/privacy.md)
+
+![Cleanup tickets: mattresses come first with a note to collect them before rain, and repeat dumping spots are marked](docs/img/tickets.png)
+
+FlyTrap finds the second waste is dumped in CCTV footage, blurs the people, and asks a person to decide. One click makes a cleanup ticket. It closes only with a photo of the clean spot, the weight removed and how much was recycled.
+
+| On cameras it never saw in training | F1 | Dumps found at the right time | False alarms in 200 busy clips |
+|---|---|---|---|
+| **FlyTrap** | **0.756** | 77% | 38 |
+| Always alarm at the same second | 0.545 | 82% | 200 |
+| First-frame classifier | 0.518 | 54% | 73 |
+
+Still too many false alarms to run without a person, so a person approves every ticket.
 
 Built for Arbiter Hacks V1, Theme track: Rethinking Waste.
 
-## The problem
+## The waste problem, and how we measure success
 
-Oakland spent nearly $12 million cleaning up illegal dumping in fiscal year 2024-25 (Oakland City Auditor, April 2026). The usual answer, catching the dumper, mostly fails:
+Dumped waste gets worse by waiting. A dry mattress can be recycled; recyclers can refuse a soaked one. And cleared corners fill up again, which Oakland's auditor calls a regular issue. Catching the dumper rarely helps: in Oakland, California, paid dumping fines brought in just over $16,000 in 2024-25, while the enforcement unit cost more than $2 million and cleanup nearly $12 million (City Auditor, April 2026). So FlyTrap spends the camera on the cleanup.
 
-- The city's dumping cameras recorded 457 incidents between April 2023 and March 2024. Only 13% led to a citation, and many could not be pursued because the licence plate was not clear (ABC7, August 2024).
-- In FY 2024-25, paid citations brought in just over $16,000, while the enforcement unit cost more than $2 million to run (Oakland City Auditor, April 2026).
+Success is not the number of alarms. The console measures:
 
-Meanwhile the waste stays on the street until a resident complains. FlyTrap uses the same cameras for the part that works: finding the dump quickly and getting it picked up. It does not try to identify anyone.
+1. **Hours from dump to clean**, from the camera's timestamp to the after photo.
+2. **Kilos removed, and kilos recycled or reused**, entered by the crew when a ticket closes.
+3. **Cleaned spots still clean**: whether another dump follows at the same spot, and after how many days.
 
-### What cameras could reach in Oakland
-
-We checked this against the city's public 311 data ([script](scripts/oakland_311.py), [results](docs/oakland-311.json)). Camera spots are picked from one year of dumping reports (Dec 2024 to Nov 2025) and scored on the next (Dec 2025 to Nov 2026, 22,126 reports), so they get no benefit of hindsight:
-
-| Cameras | Share of next year's reports within 30 m | Within 50 m |
-|---|---|---|
-| 10 | 1.4% | 2.2% |
-| 50 | 6.4% | 8.1% |
-| 200 | 15.7% | 20.7% |
-
-Fifty cameras would have had about 1,400 to 1,800 reported piles in view, before counting what the detector misses. Dumping in Oakland is spread out, so cameras cover hotspots, not the city.
-
-Speed matters for recycling too. One dumping report in five names a mattress, and recyclers can refuse wet ones. Going by the day each mattress was reported in the year to November 2026, 21% would have seen a rainy day (1 mm or more) if collected within a day, and 61% if left for two weeks.
-
-These are estimates. 311 counts reports, not dumps; it does not say how long a pile lay there before the report, and its closing dates are often bulk paperwork, so we do not use them; rain is one reading for the whole city; and a camera within 30 m may still have its view blocked.
+A city would compare these with its own numbers for the same corners before FlyTrap. We have not run that comparison. Why speed matters, checked on 71,071 public dumping reports: one in five names a mattress, and one left for two weeks had a 61% chance of a rainy day, against 21% if collected within a day ([method and limits](docs/oakland-311.md)).
 
 ## How it works
 
-1. The worker reads a video file or an RTSP stream and runs the detector, which answers two questions: was something dumped, and at what second.
-2. On an alarm, the worker cuts a clip from 10 s before to 10 s after the onset and a still of the pile. People, vehicles and anything else that moves are blurred in memory before anything is encoded.
-3. The worker posts the clip, still and metadata to the API, which stores them as a `pending` event in SQLite.
-4. A reviewer watches the clip in the review console and approves or rejects it (keys A and R), correcting the estimated pile size if it is wrong and choosing the waste type. Every decision goes into an audit log.
-5. An approved event becomes a cleanup ticket with the photo, location, confirmed size and a priority (age in hours plus two, times a size weight). It shows as a pin on the hotspot map, with a suggested destination: recycle, reuse or landfill.
-6. A ticket closes only with proof: a photo of the cleaned spot, the weight removed, and how much of it was recycled or reused. The console totals these.
-7. A rejected event is appended to `hard_negatives.jsonl` as a "not dumping" example for that camera, for the next retraining.
+1. **Detect.** The worker reads a video file or an RTSP stream and answers two questions: was something dumped, and at what second.
+2. **Blur.** It cuts 20 seconds around the dump and blurs people, vehicles and anything else that moves, in memory, before anything is saved.
+3. **Decide.** A reviewer watches the clip and approves or rejects it, corrects the size and picks the waste type. Rejected clips are kept as examples for retraining.
+4. **Collect.** Approving makes a ticket with a photo, a map pin and a destination: recycle, reuse or landfill. Older and bigger piles come first, and mattresses and cardboard count double, because they are worth collecting dry.
+5. **Prove.** A ticket closes only with an after photo, the weight and the recycled share.
+6. **Stay clean.** A spot dumped on again within 90 days is marked as a repeat, and each cleanup shows how long it has lasted.
 
-The detection method is not ours: it is the action branch of [watch-the-act-iwdd](https://github.com/angadbajwa23/watch-the-act-iwdd) by Kale and Bajwa, whose full system scores higher than our version. Our work is everything around it: turning an alarm into a blurred clip, a human decision, and a cleanup ticket.
+Waste that no camera saw can be reported from a photo and goes through the same steps.
 
-Nothing is dispatched without a person approving it. See [docs/architecture.md](docs/architecture.md) and [docs/privacy.md](docs/privacy.md).
+![Review queue: a blurred clip with size, waste type, approve and reject](docs/img/queue.png)
 
-## Screenshots
+The detection method is not ours. It follows the action branch of [watch-the-act-iwdd](https://github.com/angadbajwa23/watch-the-act-iwdd) by Kale and Bajwa, whose full system scores higher than our version. Our work is the final alarm check and everything after it: the blurred clip, the human decision, the ticket and the proof.
 
-These show the seeded demo: drawn scenes, not real footage or detections.
+## How a city would use it
 
-![Review queue with a blurred clip, size selector and approve and reject buttons](docs/img/queue.png)
+- **Who:** the sanitation team that already handles dumping reports. One person reviews clips, and crews work from the ticket list on a phone.
+- **Where:** a few known dumping corners that already have a camera. In Oakland, 50 well-placed cameras would have had only 6% to 8% of the next year's reports in view, so this adds to public reporting and does not replace it.
+- **What it needs:** one computer with a small GPU per camera (we used a laptop with an RTX 4050) and one small server for the console. There are no paid APIs and no cloud service. We have not priced it for a city.
+- **What to expect:** about 25 false alarms per hour of busy footage. Where that is too many, `--min-confidence 0.8` cuts it to about 4 an hour and finds 55% of dumps.
 
-![Hotspot map of Oakland with two ticket pins](docs/img/map.png)
+**Trust and safety**
 
-![List of open cleanup tickets ordered by priority](docs/img/tickets.png)
+- Nobody is identified: no faces, no number plates, nothing sent to enforcement. Blurring has gaps, listed in [docs/privacy.md](docs/privacy.md).
+- Nothing becomes a ticket until a person approves it, and every decision goes into an audit log.
+- If the network drops, the blurred event is kept and sent later. Sending it twice still makes one event.
 
 ## Repository layout
 
@@ -60,7 +65,8 @@ ml/      data loader, detector, baselines, camera-disjoint benchmark (bench.py)
 worker/  video -> alarm -> blurred clip and still -> POST /api/events
 api/     FastAPI + SQLite: events, review, tickets, hotspots, audit log; serves the web build and clips
 web/     React + Vite + TypeScript + MapLibre review console
-docs/    contract, architecture, privacy, data statement, model card
+demo/    drawn demo events, used by the live page and `api.seed`
+docs/    contract, architecture, privacy, data statement, model card, Oakland data
 ```
 
 ## Quickstart
@@ -104,8 +110,6 @@ python -m worker.run --camera cam-01 --source path/to/video.mp4 --predictor fram
 
 A file does not say when it was filmed, so the worker treats it as a recording that ended when the worker started. The "dump → ticket" time is therefore real for RTSP and an assumption for files.
 
-Add `--min-confidence 0.8` for far fewer false alarms at the cost of missed dumps (see Results).
-
 Waste that no camera saw can be reported from a photo, which is blurred the same way:
 
 ```bash
@@ -121,7 +125,7 @@ Get Mivia-IWDD-500 as described in [docs/data.md](docs/data.md) and point `MIVIA
 ```bash
 python -m ml.action_features              # V-JEPA 2 action scores, about 2.5 h on an RTX 4050; resumable
 python -m ml.train_flytrap --split train   # writes ml/weights/flytrap.npz
-python -m ml.bench --predictor flytrap --folds 5 --eval-test
+python -m ml.bench --predictor flytrap --folds 5 --seed 0 --eval-test   # README averages use seeds 0 to 4
 python -m ml.bench --predictor fixedtime --folds 5 --eval-test
 python -m ml.bench --predictor firstframe --folds 5 --eval-test
 python -m ml.bench --predictor framediff --folds 5 --eval-test
@@ -136,58 +140,51 @@ pytest api/tests worker/tests ml/tests
 cd web && npm test
 ```
 
+GitHub runs all of them on every push, then publishes the live demo (`npm run build:demo`), which needs no server: `web/src/demo.ts` answers in place of the API.
+
 ## Results
 
-Every number here comes from `ml/bench.py` output saved in [ml/results/](ml/results/); `python -m ml.summary` prints the averages. Protocol: camera-disjoint 5-fold cross-validation on the 399 usable training videos, repeated with five different splits of the cameras (seeds 0 to 4), plus the held-out test split. A detection counts if it lands between 3 s before and 10 s after the labelled onset.
+Every number comes from `ml/bench.py` output saved in [ml/results/](ml/results/). Videos from one camera are never in both training and scoring. Scores are averages over five different splits of the cameras, on 399 videos. A detection counts if it lands between 3 s before and 10 s after the labelled moment.
 
-| Predictor | Split | Precision | Recall | F1 (range over the five splits) | Median onset error (s) | fps |
-|---|---|---|---|---|---|---|
-| **FlyTrap** | camera-disjoint CV | 0.681 | 0.730 | **0.704** (0.695 to 0.712) | 3.0 | 30 |
-| **FlyTrap** | test | 0.774 | 0.820 | **0.796** | 4.0 | |
-| Always alarm at the same second | camera-disjoint CV | 0.409 | 0.819 | 0.545 | 5.0 | |
-| Always alarm at the same second | test | 0.390 | 0.780 | 0.520 | 6.0 | |
-| First-frame classifier | camera-disjoint CV | 0.502 | 0.536 | 0.518 (0.511 to 0.529) | 1.9 | 6500 |
-| First-frame classifier | test | 0.604 | 0.580 | 0.592 | 1.9 | |
-| Frame-difference baseline | camera-disjoint CV | 0.204 | 0.296 | 0.242 | 1.8 | 1700 |
-| Frame-difference baseline | test | 0.222 | 0.320 | 0.262 | 1.6 | |
+| Predictor | Precision | Recall | F1 (range over the five splits) | F1 on the test split |
+|---|---|---|---|---|
+| **FlyTrap** | 0.748 | 0.765 | **0.756** (0.745 to 0.775) | **0.837** |
+| FlyTrap, previous version | 0.681 | 0.730 | 0.704 (0.695 to 0.712) | 0.796 |
+| Always alarm at the same second | 0.409 | 0.819 | 0.545 | 0.520 |
+| First-frame classifier | 0.502 | 0.536 | 0.518 (0.511 to 0.529) | 0.592 |
+| Frame difference | 0.204 | 0.296 | 0.242 | 0.262 |
 
-"Always alarm at the same second" never looks at the video; it raises an alarm on every one, at the second that scores best on the training folds. It beats our first-frame classifier in cross-validation, so it is the floor to compare with.
-
-The camera-disjoint score is the headline: no camera appears in both training and evaluation. The test split is easier, because 61 of its 100 videos come from camera sites also seen in training (counted by Kale and Bajwa). We chose between versions of the detector on the camera-disjoint folds, so 0.704 may be slightly optimistic; nothing was tuned on the test split.
-
-How we got here: our first detector, built on object counts and motion, scored 0.475 and lost to the first-frame baseline ([results file](ml/results/flytrap-20261219-184949.json)). Scoring the action instead brought the five-split average to 0.691 ([results](ml/results/v1/)). The current version adds a second step that checks whether the act stands out from the rest of the video and agrees with the chosen second. That gives 0.704, and at about 28 false alarms per 200 normal videos it finds 63% of dumps instead of 56%. An earlier version of this page quoted 0.715, from a single split; rerunning that code gave up to 0.734, depending on the number of CPU threads. Training now uses one thread and we report the average.
-
-F1 varies a lot between single folds, from 0.407 to 0.874. Hardware: RTX 4050 laptop GPU (6 GB), 1.0 GB peak GPU memory. Videos were resized to at most 960 px wide before training and testing. FlyTrap's fps is measured on 5 videos per split (20 to 39), close to real time for one camera.
-
-Kale and Bajwa's full system reports 0.808 on unseen cameras and 0.86 on this test split. We use only its action branch, so ours is simpler and scores lower. The IWDD 2026 winner scored 0.57 on a private test set we do not have, so we make no comparison with it. Details in [docs/model-card.md](docs/model-card.md).
+- **The gain is smaller than it looks.** This version also counts the people in view, and dump clips in this dataset are quieter than normal ones. With normal clips weighted to be as quiet as the dump clips, it still wins on all five splits, but by less: 0.749 against 0.719. In the quietest quarter of normal clips its false alarms rose from 17% to 26%.
+- **We tried about 35 variants** on these same videos, so 0.756 may be slightly optimistic. The rule for shipping this one was set before the run: higher F1, fewer false alarms and a win on at least four of five splits. It won on five.
+- **The test split is easier**: 61 of its 100 videos come from camera sites also seen in training (counted by Kale and Bajwa). Nothing was tuned on it.
+- **Others do better.** Kale and Bajwa's full system reports 0.808 on unseen cameras. The IWDD 2026 winner scored 0.57 on a private test set we do not have, so we make no comparison with it.
 
 ### False alarms
 
-On the 200 normal videos from unseen cameras (1.52 hours), FlyTrap raises 55 alarms on average, or 36 per hour. Those clips were chosen because people and vehicles are active in them, so a quiet street should give fewer, but we have not measured one. `--min-confidence` trades missed dumps for fewer false alarms (average of the five splits):
+On the 200 normal videos (1.52 hours, chosen because people and vehicles are active in them), FlyTrap raises 38 alarms on average.
 
-| `--min-confidence` | False alarms per hour | Recall | Precision | F1 |
+| `--min-confidence` | False alarms per hour | Dumps found | Precision | F1 |
 |---|---|---|---|---|
-| 0 (default) | 36 | 0.73 | 0.68 | 0.704 |
-| 0.5 | 26 | 0.68 | 0.73 | 0.701 |
-| 0.6 | 18 | 0.63 | 0.76 | 0.692 |
-| 0.7 | 11 | 0.55 | 0.81 | 0.657 |
-| 0.8 | 5 | 0.43 | 0.85 | 0.571 |
+| **0 (default)** | 25 | 77% | 0.75 | 0.756 |
+| 0.6 | 17 | 69% | 0.79 | 0.737 |
+| 0.7 | 9 | 63% | 0.83 | 0.717 |
+| 0.8 | 4 | 55% | 0.88 | 0.678 |
 
-For a busy street we would start at 0.6: half the false alarms for almost the same F1.
+The default is 0: the trained alarm threshold already gives the best F1, and a false alarm costs a reviewer a few seconds while a missed dump stays on the street. Raise it when reviewers cannot keep up. On 9 empty scenes from unseen cameras it raised no alarm.
+
+More detail, speed and failure cases are in the [model card](docs/model-card.md).
 
 ## Limitations
 
-- False alarms are the main weakness (above). That is why a person reviews every clip.
-- A stronger first-frame classifier than ours (SigLIP2, Kale and Bajwa) reports 0.687 on unseen cameras, so FlyTrap's 0.704 is a clear win over our baseline but a very narrow one over theirs.
-- The detector is trained on 400 videos from one dataset. How it does on new cameras, at night, in rain, or with dumps hidden behind parked cars is not established beyond the camera-disjoint folds.
-- Blurring is not complete. A person or vehicle that stands still and is never recognised stays visible: in one night test video, a parked delivery scooter was not blurred. The reviewer should reject any clip that shows someone identifiable. Blurring can also cover waste lying next to a person or vehicle.
-- The automatic size is a rough guess from the box around the pile, and the box can be wrong: in one test video it sat on treetops next to a large pile. The reviewer confirms or corrects the size, because it sets the ticket's priority.
-- The review console has no login. The API can require a shared token (`FLYTRAP_REVIEWER_TOKEN`), but the reviewer name is typed in, so the audit log records who claimed to act, not an authenticated identity. Put it behind your own authentication before real use.
-- Weights and recycled amounts are typed in by the crew, and the suggested destination is a fixed rule per waste type; local recycling rules come first. The after photo is not blurred.
-- SQLite and local files suit one site. A city-wide deployment would need a shared database and object storage.
-- A second dump within 60 s of the last alarm on the same camera is treated as the same event.
-- Live RTSP mode is tested with a simulated stream, not a real camera. On an RTX 4050 laptop, checking a 40 s window took 26 s from scratch; later windows reuse the seconds already scored, which took 15 s in a test that included an alarm. With other work running on the same laptop, windows with an alarm took 33 s and the worker fell behind. It then skips parts of the stream and prints a warning, so plan one machine per camera.
-- In RTSP mode the predictor reads a 40 s raw window from a temporary file that is deleted after each call. See [docs/privacy.md](docs/privacy.md).
+- **False alarms** are the main weakness, which is why a person reviews every clip.
+- **One dataset.** The detector learned from 399 videos. Night, rain, new regions and dumps hidden behind parked cars are not established.
+- **Quiet streets.** Few people in view raises the score, so a quiet street may get more false alarms than the table suggests.
+- **Blurring is not complete.** A person or vehicle that stands still and is never recognised stays visible. Reviewers should reject any clip that shows someone identifiable. The after photo is not blurred.
+- **Size is a rough guess** that the reviewer corrects. Weights are typed in by the crew.
+- **No login yet.** The API can require a shared token (`FLYTRAP_REVIEWER_TOKEN`), but the reviewer name is typed in, so the audit log records who claimed to act. Put it behind your own sign-in before real use.
+- **Live streams** were tested with a simulated RTSP stream, not a real camera. On an RTX 4050 laptop the first 40 s window took 36 s on average, and later ones, which reuse earlier scores, 18 s (25 s at most), so plan one machine per camera. If it falls behind, it skips parts of the stream and prints a warning.
+- **One site.** SQLite and local files suit a pilot. A whole city needs a shared database and object storage.
+- A second dump within 60 s on the same camera counts as the same event.
 
 ## Data and citation
 

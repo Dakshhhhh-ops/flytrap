@@ -23,7 +23,7 @@ class V:
 def make_video(path, drop_at, bg=(90, 90, 90), secs=40, fps=10):
     """A block walks across the frame; if drop_at is set it leaves a box there that stays."""
     w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (320, 240))
-    rng = np.random.default_rng(len(str(path)))
+    rng = np.random.default_rng(0)
     base = np.full((240, 320, 3), bg, np.uint8)
     for i in range(secs * fps):
         t = i / fps
@@ -84,11 +84,13 @@ def test_fit_predict_finds_onset(tmp_path, monkeypatch):
     assert m2.cache is False and m2.predict(vids[0].path) == out
 
 
-def test_evidence_separates_one_act_from_a_busy_scene():
-    act, when = (np.array([1.0, 0.0]), 0.0), (np.r_[0, 1.0, np.zeros(10)], 0.0)
-    once, busy = np.zeros((30, 5, 2), np.float32), np.zeros((30, 5, 2), np.float32)
-    once[11:14, 0] = 5  # the act and the onset score peak together
-    busy[:, 0] = 5
-    (t, e), (_, b) = (_evidence(a, act, when, 33) for a in (once, busy))
-    assert e[0] == b[0] == 5 and e[1] == 5 and b[1] == 0  # same peak, but only one stands out
-    assert 9 <= t <= 23 and e[2] > 0 and e[4] > b[4]  # and the onset is clearer
+def test_evidence_shows_what_stays_behind_and_who_is_around():
+    act, when = (np.eye(174)[DUMP_CLASSES[0]], 0.0), (np.zeros(3 * 2 * 174), 0.0)
+    a, x = np.zeros((30, 5, 174), np.float32), np.zeros((33, len(ft_features.CHANNELS)))
+    a[11:14, 0, DUMP_CLASSES[0]] = 5
+    nothing = _evidence(a, x, 13.0, act, when)
+    x[15:, ft_features.CHANNELS.index("static")] = 0.01  # something new stays from second 15
+    x[:, ft_features.CHANNELS.index("n_person")] = 4
+    left = _evidence(a, x, 13.0, act, when)
+    assert nothing.shape == left.shape == (15,) and nothing[0] == left[0] == 5
+    assert (nothing[11], nothing[13]) == (0, 0) and 0 < left[11] <= 0.01 and left[13] == 2

@@ -72,7 +72,7 @@ Form fields:
     "bbox": [x, y, w, h],
     "size_estimate": "small|medium|large",
     "source": "file|rtsp|manual",
-    "model": "flytrap-v2"
+    "model": "flytrap-v3"
   }
   ```
 - `clip`: mp4 (H.264), about 20 s: 10 s before onset to 10 s after. People and vehicles are blurred before writing.

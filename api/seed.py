@@ -60,10 +60,10 @@ def synthetic_clip(out: Path, seed: int) -> None:
     w = cv2.VideoWriter(str(raw), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
     for i in range(SEC * FPS):
         t, f = i / FPS, street.copy()
-        x = int(spot - 230 + 195 * min(1, t / DROP)) if t < DROP else int(spot - 35 - (t - DROP) * 60)
+        x = int(spot - 345 + 310 * min(1, t / DROP)) if t < DROP else int(spot - 35 - (t - DROP) * 60)
         if t >= DROP:
             waste(f, spot, 205)
-        if x > -60:
+        if x > -100:
             if t < DROP:
                 waste(f, x + 35, 190)
             cv2.rectangle(f, (x - 12, 125), (x + 12, 200), (110, 70, 50), -1)

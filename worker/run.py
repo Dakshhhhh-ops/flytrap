@@ -366,7 +366,7 @@ def main(argv=None):
     p.add_argument("--weights", default=None)
     p.add_argument("--predictor", choices=["flytrap", "framediff"], default="flytrap")
     p.add_argument("--min-confidence", type=float, default=0.0,
-                   help="drop alarms below this; 0.8 gives about a tenth of the false alarms and half the dumps found")
+                   help="drop alarms below this; 0.8 gives about a seventh of the false alarms and finds 55%% of dumps instead of 77%%")
     p.add_argument("--flush-outbox", action="store_true")
     args = p.parse_args(argv)
     if args.flush_outbox:
