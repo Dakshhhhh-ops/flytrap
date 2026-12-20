@@ -89,7 +89,7 @@ Results files: `ml/results/*-20261220-*.json` (baselines on the test split: `*-2
 
 Hardware: RTX 4050 laptop GPU (6 GB), Intel i5-13420H. Speed is measured on 5 evaluation videos, resized to at most 960 px wide, with feature caches cleared.
 
-Live mode checks a 40 s window at a time. Timed on 8 looped dataset clips, 4 with a dump: 36 s on average for the first window (46 s at most) and 18 s for later ones (25 s at most), which reuse the action scores of the seconds already seen. A window whose action score is too weak takes about 9 s, because the object step is skipped.
+Live mode checks a 40 s window at a time. Timed on 8 looped dataset clips, 4 with a dump: 36 s on average for the first window (46 s at most) and 18 s for later ones (25 s at most), which reuse the action scores of the seconds already seen. With three simulated cameras on the same laptop, later windows of the busy one took 36 s on average (42 s at most), see the README. A window whose action score is too weak takes about 9 s, because the object step is skipped.
 
 ## Comparisons we do not make
 
