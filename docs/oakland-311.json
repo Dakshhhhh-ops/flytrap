@@ -1,33 +1,24 @@
 {
  "source": "https://data.oaklandca.gov/resource/quth-gb8e.csv",
- "downloaded": "2026-12-19T22:50:32",
+ "downloaded": "2026-12-20T06:36:51",
  "years": [
   {
    "from": "2023-12",
    "to_before": "2024-12",
    "reports": 24325,
-   "with_location": 24205,
-   "closed": 24287,
-   "median_days": 3.2,
-   "p90_days": 12.1
+   "with_location": 24205
   },
   {
    "from": "2024-12",
    "to_before": "2025-12",
    "reports": 24620,
-   "with_location": 24552,
-   "closed": 24598,
-   "median_days": 28.9,
-   "p90_days": 148.8
+   "with_location": 24552
   },
   {
    "from": "2025-12",
    "to_before": "2026-12",
    "reports": 22126,
-   "with_location": 22089,
-   "closed": 21404,
-   "median_days": 23.9,
-   "p90_days": 122.2
+   "with_location": 22089
   }
  ],
  "coverage": [
@@ -79,5 +70,38 @@
    "share_of_next_year_reports": 0.207,
    "share_of_same_year_reports": 0.2826
   }
- ]
+ ],
+ "kinds": [
+  [
+   "Illegal Dumping - debris, appliances, etc.",
+   56426
+  ],
+  [
+   "Illegal Dumping \u2013 mattress/boxspring",
+   13848
+  ],
+  [
+   "Illegal Dumping \u2013 green waste",
+   684
+  ],
+  [
+   "Illegal Dumping/Litter - Other/Complex",
+   62
+  ],
+  [
+   "Illegal Dumping (Enforcement Potential)",
+   51
+  ]
+ ],
+ "mattress_rain": {
+  "rain_source": "https://archive-api.open-meteo.com/v1/archive",
+  "rain_mm_per_day": 1.0,
+  "reports": 4389,
+  "share_rained_on_within_days": {
+   "1": 0.209,
+   "3": 0.29,
+   "7": 0.453,
+   "14": 0.611
+  }
+ }
 }

@@ -25,9 +25,9 @@ We checked this against the city's public 311 data ([script](scripts/oakland_311
 
 Fifty cameras would have had about 1,400 to 1,800 reported piles in view, before counting what the detector misses. Dumping in Oakland is spread out, so cameras cover hotspots, not the city.
 
-The same data shows how slow cleanup is. The median report took 3 days to close in the year to Nov 2024, and 24 days in the year to Nov 2026. That wait starts after someone reports the pile, so faster detection alone does not fix it. This is why FlyTrap's ticket carries a photo, a size, a waste type and a destination, and stays open until someone proves the spot is clean.
+Speed matters for recycling too. One dumping report in five names a mattress, and recyclers can refuse wet ones. Going by the day each mattress was reported in the year to November 2026, 21% would have seen a rainy day (1 mm or more) if collected within a day, and 61% if left for two weeks.
 
-These are estimates. 311 counts reports, not dumps; it does not say how long a pile lay there before the report; "closed" is the city's status, not proof of cleanup; and a camera within 30 m may still have its view blocked.
+These are estimates. 311 counts reports, not dumps; it does not say how long a pile lay there before the report, and its closing dates are often bulk paperwork, so we do not use them; rain is one reading for the whole city; and a camera within 30 m may still have its view blocked.
 
 ## How it works
 

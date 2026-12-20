@@ -77,7 +77,8 @@ def test_file_pipeline_posts_blurred_h264(video, tmp_path):
     boundary = seen["ctype"].split("boundary=")[1].encode()
     parts = {p.split(b'name="')[1].split(b'"')[0]: p.split(b"\r\n\r\n", 1)[1].rstrip(b"\r\n-")
              for p in seen["body"].split(b"--" + boundary) if b'name="' in p}
-    assert json.loads(parts[b"meta"]) == meta
+    sent = json.loads(parts[b"meta"])
+    assert len(sent.pop("event_id")) == 32 and sent == meta
     clip = tmp_path / "clip.mp4"
     clip.write_bytes(parts[b"clip"])
 
@@ -99,9 +100,12 @@ def test_failed_post_goes_to_outbox_and_flushes(tmp_path, monkeypatch):
     monkeypatch.setattr(run, "OUTBOX", tmp_path / "outbox")
     monkeypatch.setattr(run.time, "sleep", lambda s: None)
     calls = []
-    fail = httpx.Client(transport=httpx.MockTransport(lambda r: calls.append(1) or httpx.Response(503)))
+    fail = httpx.Client(transport=httpx.MockTransport(lambda r: calls.append(r.read()) or httpx.Response(503)))
     assert run.post_event("http://api.test", {"camera_id": "cam-01"}, b"mp4", b"jpg", fail) is None
-    assert len(calls) == 3 and len(list((tmp_path / "outbox").iterdir())) == 1
+    saved, = (tmp_path / "outbox").iterdir()
+    run.flush_outbox("http://api.test", fail)
+    assert [d.name for d in (tmp_path / "outbox").iterdir()] == [saved.name]  # still there after a failed resend
+    assert len(calls) == 6 and all(saved.name.encode() in c for c in calls)  # every try names the same event
 
     ok = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"id": "e2"})))
     run.flush_outbox("http://api.test", ok)

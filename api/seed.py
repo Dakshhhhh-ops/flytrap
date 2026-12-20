@@ -44,6 +44,12 @@ def synthetic_clip(out: Path, seed: int) -> None:
     bags = [(int(rng.integers(-24, 24) * (1 + seed % 3)), int(rng.integers(13, 20))) for _ in range(3 + 2 * (seed % 3))]
 
     def waste(img, x, y):
+        if seed % 3 == 1:  # a mattress on its side against the wall
+            cv2.rectangle(img, (x - 42, y - 48), (x + 42, y), (215, 222, 228), -1)
+            cv2.rectangle(img, (x - 42, y - 48), (x + 42, y), (150, 160, 170), 3)
+            for dx in range(-28, 29, 14):
+                cv2.line(img, (x + dx, y - 44), (x + dx, y - 4), (190, 198, 206), 1)
+            return
         cv2.rectangle(img, (x - 18, y - 30), (x + 16, y), (90, 135, 175), -1)
         cv2.line(img, (x - 1, y - 30), (x - 1, y), (70, 105, 140), 2)
         for dx, r in bags:
@@ -54,10 +60,10 @@ def synthetic_clip(out: Path, seed: int) -> None:
     w = cv2.VideoWriter(str(raw), cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
     for i in range(SEC * FPS):
         t, f = i / FPS, street.copy()
-        x = int(-60 + (spot + 25) * min(1, (t - 3) / (DROP - 3))) if t < DROP else int(spot - 35 - (t - DROP) * 60)
+        x = int(spot - 230 + 195 * min(1, t / DROP)) if t < DROP else int(spot - 35 - (t - DROP) * 60)
         if t >= DROP:
             waste(f, spot, 205)
-        if t > 3 and x > -60:
+        if x > -60:
             if t < DROP:
                 waste(f, x + 35, 190)
             cv2.rectangle(f, (x - 12, 125), (x + 12, 200), (110, 70, 50), -1)
@@ -65,6 +71,7 @@ def synthetic_clip(out: Path, seed: int) -> None:
             x1, x2 = max(0, x - 34), min(W, x + 26)
             if x2 > x1:
                 f[88:212, x1:x2] = cv2.GaussianBlur(f, (51, 51), 0)[88:212, x1:x2]
+        f = cv2.resize(f[40:265, spot - 200:spot + 200], (W, H), interpolation=cv2.INTER_CUBIC)  # closer to the pile
         cv2.putText(f, "DRAWN DEMO SCENE", (10, H - 12), cv2.FONT_HERSHEY_SIMPLEX, .45, (235, 235, 235), 1, cv2.LINE_AA)
         w.write(f)
     w.release()
@@ -74,11 +81,11 @@ def synthetic_clip(out: Path, seed: int) -> None:
     raw.unlink()
 
 
-def still_of(clip: Path) -> bytes:
+def still_of(clip: Path, last: bool = True) -> bytes:
     import cv2
 
     cap = cv2.VideoCapture(str(clip))
-    cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, cap.get(cv2.CAP_PROP_FRAME_COUNT) - 1))
+    cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, cap.get(cv2.CAP_PROP_FRAME_COUNT) - 1) if last else 0)
     ok, frame = cap.read()
     cap.release()
     assert ok, f"cannot read {clip}"
@@ -93,6 +100,7 @@ def make_synthetic(dest: Path, n: int = 3) -> None:
         d.mkdir(parents=True, exist_ok=True)
         synthetic_clip(d / "clip.mp4", i)
         (d / "still.jpg").write_bytes(still_of(d / "clip.mp4"))
+        (d / "after.jpg").write_bytes(still_of(d / "clip.mp4", last=False))  # the empty street, for the live demo
         meta = {"camera_id": cams[i % len(cams)], "onset_ts": "2026-01-01T00:00:00Z", "onset_sec": 10.0,
                 "dump_type": ["static", "dynamic"][i % 2], "confidence": round(0.9 - 0.1 * i, 2),
                 "bbox": [220 + 70 * (i % 3), 165, 60, 45], "size_estimate": ["small", "medium", "large"][i % 3],

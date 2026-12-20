@@ -41,6 +41,10 @@ export interface Ticket {
   weight_kg: number | null
   recovered_kg: number | null
   priority: number
+  keep_dry: boolean
+  earlier_dumps: number
+  dumped_again: boolean
+  clean_days: number | null
 }
 
 export interface Hotspot {
@@ -62,9 +66,15 @@ export interface Stats {
   kg_removed: number
   kg_recovered: number
   median_hours_dump_to_clean: number | null
+  cleanups: number
+  still_clean: number
 }
 
+/** The public demo (`npm run build:demo`): no server, see demo.ts. */
+export const DEMO = import.meta.env.MODE === 'demo'
+
 async function req<T>(path: string, body?: unknown): Promise<T> {
+  if (DEMO) return (await import('./demo')).answer(path, body) as T
   const res = await fetch(path, body === undefined ? undefined : {
     method: 'POST',
     ...(body instanceof FormData ? { body } : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
@@ -99,6 +109,8 @@ export const newestFirst = (a: Event, b: Event) => b.onset_ts.localeCompare(a.on
 export type Level = 'high' | 'medium' | 'low'
 // Priority is (hours waiting + 2) x size weight (1 to 3): a large pile starts at medium and is high after 6 h.
 export const priorityLevel = (p: number): Level => (p >= 24 ? 'high' : p >= 6 ? 'medium' : 'low')
+
+export const days = (d: number): string => (d < 2 ? `${(d * 24).toFixed(1)} h` : `${d.toFixed(1)} days`)
 
 export function duration(from: string, to: string): string {
   const h = Math.max(0, (Date.parse(to) - Date.parse(from)) / 3_600_000)

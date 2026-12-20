@@ -70,6 +70,42 @@ def test_approve_flow(client):
     assert client.get("/api/tickets?status=open").json() == []
 
 
+def test_retry_of_the_same_event_is_stored_once(client):
+    m = {**meta(), "event_id": "a" * 32}
+    assert [post(client, m).json()["id"] for _ in range(2)] == ["a" * 32] * 2
+    assert len(client.get("/api/events").json()) == 1 and len(list(main.CLIPS.iterdir())) == 2
+    client.post(f"/api/events/{m['event_id']}/approve", json={"reviewer": "ana"})
+    assert post(client, m).json()["id"] == m["event_id"]  # arriving again after the review changes nothing
+    assert client.get("/api/events?status=pending").json() == [] and len(client.get("/api/tickets").json()) == 1
+    assert post(client, {**meta(), "event_id": "../x"}).status_code == 422
+
+
+def test_dry_recyclables_go_first_and_repeat_dumps_show(client):
+    def ticket(hours_ago, waste, cam="cam-01"):
+        eid = post(client, meta(hours_ago, "medium", cam)).json()["id"]
+        return client.post(f"/api/events/{eid}/approve", json={"reviewer": "ana", "waste_type": waste}).json()
+
+    mixed, mattress = ticket(6, "mixed"), ticket(4, "mattress", "cam-02")
+    assert mattress["keep_dry"] and not mixed["keep_dry"] and mixed["earlier_dumps"] == 0
+    assert [t["id"] for t in client.get("/api/tickets?status=open").json()] == [mattress["id"], mixed["id"]]
+
+    done = close(client, mixed["id"]).json()
+    assert done["clean_days"] < 0.01 and not done["dumped_again"]
+    assert client.get("/api/stats").json()["still_clean"] == 1
+    con = main.db()
+    with con:  # the cleanup was three hours ago
+        con.execute("UPDATE tickets SET closed_at = ? WHERE id = ?",
+                    (main.iso(datetime.now(timezone.utc) - timedelta(hours=3)), mixed["id"]))
+    con.close()
+    assert ticket(1, "mixed", "cam-03")["earlier_dumps"] == 0  # another spot changes nothing
+    assert client.get("/api/stats").json()["still_clean"] == 1
+    assert ticket(1, "mixed")["earlier_dumps"] == 1
+    again = next(t for t in client.get("/api/tickets?status=closed").json() if t["id"] == mixed["id"])
+    assert again["dumped_again"] and again["clean_days"] == pytest.approx(2 / 24, abs=0.01)
+    s = client.get("/api/stats").json()
+    assert (s["cleanups"], s["still_clean"]) == (1, 0)
+
+
 def test_reject_writes_hard_negative_and_audit(client):
     eid = post(client, meta()).json()["id"]
     r = client.post(f"/api/events/{eid}/reject", json={"reviewer": "bo", "reason": "duplicate"})

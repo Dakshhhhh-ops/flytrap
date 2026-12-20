@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { ago, api, byPriority, cleanPhoto, duration, newestFirst, priorityLevel, WASTE, type Event, type RejectReason, type Size, type Stats, type Ticket, type Waste } from './api'
+import { ago, api, byPriority, cleanPhoto, days, DEMO, duration, newestFirst, priorityLevel, WASTE, type Event, type RejectReason, type Size, type Stats, type Ticket, type Waste } from './api'
 import MapView from './MapView'
 
 type Tab = 'queue' | 'map' | 'tickets'
@@ -13,7 +13,7 @@ export default function App() {
   const [stats, setStats] = useState<Stats | null>(null)
   const [down, setDown] = useState(false)
   const [toasts, setToasts] = useState<Toast[]>([])
-  const [reviewer, setReviewer] = useState(() => localStorage.getItem('flytrap.reviewer') ?? '')
+  const [reviewer, setReviewer] = useState(() => localStorage.getItem('flytrap.reviewer') ?? (DEMO ? 'Demo visitor' : ''))
   const [idx, setIdx] = useState(0)
   const [sizes, setSizes] = useState<Record<string, Size>>({}) // corrections to the automatic size, by event
   const [wastes, setWastes] = useState<Record<string, Waste>>({})
@@ -53,6 +53,7 @@ export default function App() {
       try {
         if (reason) await api.reject(ev.id, reviewer, reason)
         else await api.approve(ev.id, reviewer, sizes[ev.id] ?? ev.size_estimate, wastes[ev.id] ?? 'mixed')
+        poll() // the totals change now, not at the next poll
         toast(reason ? `Rejected (${reason.replace('_', ' ')}): ${ev.camera_name}` : `Approved, ticket created: ${ev.camera_name}`)
       } catch (e) {
         decided.current.delete(ev.id)
@@ -60,7 +61,7 @@ export default function App() {
         toast(`Could not save decision for ${ev.camera_name}: ${(e as Error).message}`)
       }
     },
-    [reviewer, sizes, wastes, toast],
+    [reviewer, sizes, wastes, toast, poll],
   )
 
   useEffect(() => {
@@ -97,6 +98,7 @@ export default function App() {
         )}
       </header>
 
+      {DEMO && <p className="demo">Demo with drawn scenes, not real footage or detections. Your clicks stay in this tab; reload to start over. <a href="https://github.com/Dakshhhhh-ops/flytrap">Code and results</a></p>}
       <StatsBar stats={stats} />
       {down && <p className="banner" role="alert">API unreachable. Retrying every 5 seconds.</p>}
 
@@ -119,7 +121,7 @@ export default function App() {
           )
         )}
         {tab === 'map' && <MapView />}
-        {tab === 'tickets' && <Tickets toast={toast} reviewer={reviewer} />}
+        {tab === 'tickets' && <Tickets toast={toast} reviewer={reviewer} onChange={poll} />}
       </main>
 
       <div className="toasts" aria-live="polite" role="status">
@@ -137,6 +139,7 @@ function StatsBar({ stats }: { stats: Stats | null }) {
     ['Waste removed', stats ? `${stats.kg_removed} kg` : '–'],
     ['Recycled or reused', stats ? `${stats.kg_recovered} kg` : '–'],
     ['Median dump → clean', h == null ? '–' : h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} days`],
+    ['Cleaned spots still clean', stats?.cleanups ? `${stats.still_clean} of ${stats.cleanups}` : '–'],
   ]
   return (
     <dl className="stats">
@@ -210,7 +213,7 @@ function Card({ ev, active, size, waste, onFocus, onSize, onWaste, onDecide }: {
   )
 }
 
-function Tickets({ toast, reviewer }: { toast: (t: string) => void; reviewer: string }) {
+function Tickets({ toast, reviewer, onChange }: { toast: (t: string) => void; reviewer: string; onChange: () => void }) {
   const [tickets, setTickets] = useState<Ticket[] | null>(null)
   const [err, setErr] = useState(false)
   const [closing, setClosing] = useState<string | null>(null)
@@ -237,9 +240,9 @@ function Tickets({ toast, reviewer }: { toast: (t: string) => void; reviewer: st
               <Fragment key={t.id}>
                 <tr>
                   <td><img src={t.still_url} alt={`Blurred still of dumped waste at ${t.camera_name}`} /></td>
-                  <td>{t.camera_name}</td>
+                  <td>{t.camera_name}{t.earlier_dumps > 0 && <span className="note">Repeat spot: {t.earlier_dumps + 1} dumps in 90 days</span>}</td>
                   <td data-label="Size">{t.size_estimate}</td>
-                  <td data-label="Waste">{t.waste_type} → <strong>{t.destination}</strong></td>
+                  <td data-label="Waste">{t.waste_type} → <strong>{t.destination}</strong>{t.keep_dry && <span className="note dry">Collect before rain: recyclers can refuse it wet</span>}</td>
                   <td data-label="Priority"><span className={`badge ${priorityLevel(t.priority)}`}>{priorityLevel(t.priority)}</span> {t.priority.toFixed(1)}</td>
                   <td data-label="Created" title={fmtTime(t.created_at)}>{ago(t.created_at)}</td>
                   <td><button className="secondary" aria-expanded={closing === t.id} disabled={!reviewer} title={reviewer ? undefined : 'Enter your name in the review queue first'} onClick={() => setClosing(closing === t.id ? null : t.id)}>Mark cleaned up</button></td>
@@ -250,6 +253,7 @@ function Tickets({ toast, reviewer }: { toast: (t: string) => void; reviewer: st
                       const r = await api.closeTicket(t.id, reviewer, photo, kg, recovered)
                       setTickets((l) => l && l.map((x) => (x.id === r.id ? r : x)))
                       setClosing(null)
+                      onChange()
                       toast(`Cleaned up: ${kg} kg removed at ${t.camera_name}`)
                     }} />
                   </td></tr>
@@ -262,7 +266,7 @@ function Tickets({ toast, reviewer }: { toast: (t: string) => void; reviewer: st
       {done.length > 0 && (
         <table className="tickets done">
           <caption>Cleaned up</caption>
-          <thead><tr><th scope="col">Before</th><th scope="col">After</th><th scope="col">Camera</th><th scope="col">Waste</th><th scope="col">Removed</th><th scope="col">Recycled or reused</th><th scope="col">Dump to clean</th><th scope="col">Ticket to clean</th></tr></thead>
+          <thead><tr><th scope="col">Before</th><th scope="col">After</th><th scope="col">Camera</th><th scope="col">Waste</th><th scope="col">Removed</th><th scope="col">Recycled or reused</th><th scope="col">Dump to clean</th><th scope="col">Ticket to clean</th><th scope="col">Since cleanup</th></tr></thead>
           <tbody>
             {done.map((t) => (
               <tr key={t.id}>
@@ -274,6 +278,7 @@ function Tickets({ toast, reviewer }: { toast: (t: string) => void; reviewer: st
                 <td data-label="Recycled or reused">{t.recovered_kg == null ? '–' : `${t.recovered_kg} kg`}</td>
                 <td data-label="Dump to clean">{duration(t.onset_ts, t.closed_at!)}</td>
                 <td data-label="Ticket to clean">{duration(t.created_at, t.closed_at!)}</td>
+                <td data-label="Since cleanup">{t.dumped_again ? <strong>Dumped again after {days(t.clean_days!)}</strong> : `No new dump for ${days(t.clean_days!)}`}</td>
               </tr>
             ))}
           </tbody>
@@ -295,7 +300,7 @@ function CloseForm({ ticket, onSave }: { ticket: Ticket; onSave: (photo: Blob, k
     setBusy(true)
     setError('')
     try {
-      await onSave(await cleanPhoto(photo!), Number(kg), Number(recovered))
+      await onSave(DEMO ? new Blob() : await cleanPhoto(photo!), Number(kg), Number(recovered))
     } catch (x) {
       setError(`Could not save: ${(x as Error).message}`)
       setBusy(false)
@@ -305,7 +310,9 @@ function CloseForm({ ticket, onSave }: { ticket: Ticket; onSave: (photo: Blob, k
   return (
     <form className="close" onSubmit={submit}>
       <p>Suggested destination for {ticket.waste_type} waste: <strong>{ticket.destination}</strong>. Keep people and number plates out of the photo, it is not blurred.</p>
-      <label>After photo <input type="file" accept="image/*" required onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>
+      {ticket.earlier_dumps > 0 && <p>This spot was dumped on {ticket.earlier_dumps + 1} times in 90 days. Once it is clear, leave a sign or a free bulky-pickup notice, so that it does not refill.</p>}
+      {DEMO ? <p>Demo: a drawn photo of the cleared spot is used, nothing is uploaded.</p>
+        : <label>After photo <input type="file" accept="image/*" required onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>}
       <label>Weight removed (kg) <input type="number" min="0.1" max="20000" step="any" required value={kg} onChange={(e) => setKg(e.target.value)} /></label>
       <label>Of that, recycled or reused (kg) <input type="number" min="0" max={kg || undefined} step="any" required value={recovered} onChange={(e) => setRecovered(e.target.value)} /></label>
       <button className="primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save cleanup'}</button>

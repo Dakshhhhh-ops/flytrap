@@ -1,0 +1,1 @@
+{"camera_id": "cam-02", "onset_ts": "2026-01-01T00:00:00Z", "onset_sec": 10.0, "dump_type": "static", "confidence": 0.5, "bbox": [290, 165, 60, 45], "size_estimate": "medium", "source": "file", "model": "synthetic"}

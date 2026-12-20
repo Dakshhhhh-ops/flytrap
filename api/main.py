@@ -30,6 +30,9 @@ HEAD_START = 2  # hours added to every age, so that size already counts for a du
 # where each kind of waste should go; what really happened is recorded as recovered_kg when the ticket is closed
 DESTINATION = {"mattress": "recycle", "e-waste": "recycle", "cardboard": "recycle", "construction": "recycle",
                "furniture": "reuse", "mixed": "landfill"}
+KEEP_DRY = {"mattress", "cardboard"}  # recyclable only while dry, so these go first
+DRY_WEIGHT = 2  # a choice, not fitted: a dry mattress outranks a same-size pile of twice its age
+REPEAT_DAYS = 90  # a dump this soon after another at the same spot counts as a repeat
 WasteType = Literal["mattress", "e-waste", "cardboard", "construction", "furniture", "mixed"]
 CAMERAS = {c["camera_id"]: c for c in json.loads((API_DIR / "cameras.json").read_text())}
 
@@ -45,6 +48,7 @@ CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, who 
 
 
 class Meta(BaseModel):
+    event_id: Optional[str] = Field(default=None, pattern="^[0-9a-f]{32}$")  # chosen by the worker, same on every retry
     camera_id: str = Field(min_length=1, max_length=64)
     onset_ts: datetime
     onset_sec: float = Field(ge=0)
@@ -120,16 +124,26 @@ def ticket_out(r: sqlite3.Row) -> dict:
     # age counts from the dump itself: waste that has sat longer is picked up first
     end = parse(r["closed_at"]) if r["closed_at"] else datetime.now(timezone.utc)
     age_hours = max(0.0, (end - parse(r["onset_ts"])).total_seconds() / 3600)
+    waste = r["waste_type"] or "mixed"
+    clean_until = r["next_dump"] or now()
     return {"id": r["id"], "event_id": r["event_id"], "camera_id": r["camera_id"], "camera_name": c["name"],
             "lat": c["lat"], "lon": c["lon"], "size_estimate": r["size_estimate"], "still_url": f"/clips/{r['still']}", "status": r["status"],
             "onset_ts": r["onset_ts"], "created_at": r["created_at"], "closed_at": r["closed_at"],
-            "waste_type": r["waste_type"] or "mixed", "destination": DESTINATION[r["waste_type"] or "mixed"],
+            "waste_type": waste, "destination": DESTINATION[waste], "keep_dry": waste in KEEP_DRY,
+            "earlier_dumps": r["earlier_dumps"], "dumped_again": bool(r["closed_at"] and r["next_dump"]),
+            "clean_days": round((parse(clean_until) - end).total_seconds() / 86400, 2) if r["closed_at"] else None,
             "after_url": f"/clips/{r['after_photo']}" if r["after_photo"] else None,
             "weight_kg": r["weight_kg"], "recovered_kg": r["recovered_kg"],
-            "priority": round((age_hours + HEAD_START) * SIZE_WEIGHT[r["size_estimate"]], 3)}
+            "priority": round((age_hours + HEAD_START) * SIZE_WEIGHT[r["size_estimate"]]
+                              * (DRY_WEIGHT if waste in KEEP_DRY else 1), 3)}
 
 
-TICKET_SQL = """SELECT t.*, e.camera_id, e.size_estimate, e.still, e.onset_ts
+# the other approved dumps at the same spot: how many came shortly before, and the first one after the cleanup
+TICKET_SQL = f"""SELECT t.*, e.camera_id, e.size_estimate, e.still, e.onset_ts,
+                  (SELECT COUNT(*) FROM events b WHERE b.camera_id = e.camera_id AND b.status = 'approved'
+                   AND b.onset_ts < e.onset_ts AND julianday(b.onset_ts) >= julianday(e.onset_ts) - {REPEAT_DAYS}) AS earlier_dumps,
+                  (SELECT MIN(a.onset_ts) FROM events a WHERE a.camera_id = e.camera_id AND a.status = 'approved'
+                   AND a.onset_ts > t.closed_at) AS next_dump
                 FROM tickets t JOIN events e ON e.id = t.event_id"""
 
 _warned = set()
@@ -233,17 +247,22 @@ def create_event(meta: str = Form(...), clip: UploadFile = File(...), still: Upl
         m = Meta.model_validate_json(meta)
     except ValidationError as e:
         raise HTTPException(422, json.loads(e.json()))
+    if m.event_id and query("SELECT 1 FROM events WHERE id = ?", (m.event_id,)):
+        return {"id": m.event_id}  # a retry of an event we already have
     clip_b = read_upload(clip, "video/mp4", lambda b: b[4:8] == b"ftyp", MAX_CLIP)
     still_b = read_upload(still, "image/jpeg", lambda b: b[:3] == b"\xff\xd8\xff", MAX_STILL)
     clip_name, still_name = save_uploads([(clip_b, "mp4", "h264"), (still_b, "jpg", "mjpeg")])
-    eid = uuid.uuid4().hex
+    eid = m.event_id or uuid.uuid4().hex
     con = db()
     with con:
-        con.execute("INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        new = con.execute("INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (eid, m.camera_id, iso(m.onset_ts), m.onset_sec, m.dump_type, m.confidence,
                      json.dumps(m.bbox), m.size_estimate, m.source, m.model, clip_name, still_name,
-                     "pending", now(), None))
+                     "pending", now(), None)).rowcount
     con.close()
+    if not new:  # the same event arrived twice at once
+        for n in (clip_name, still_name):
+            (CLIPS / n).unlink(missing_ok=True)
     return {"id": eid}
 
 
@@ -375,6 +394,7 @@ def stats():
             "median_minutes_dump_to_ticket": round(statistics.median(gaps), 2) if gaps else None,
             "kg_removed": round(sum(r["weight_kg"] or 0 for r in done), 1),
             "kg_recovered": round(sum(r["recovered_kg"] or 0 for r in done), 1),
+            "cleanups": len(done), "still_clean": sum(r["next_dump"] is None for r in done),
             "median_hours_dump_to_clean": round(statistics.median(clean), 2) if clean else None}
 
 

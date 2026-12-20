@@ -182,7 +182,9 @@ def build_meta(camera_id, alarm, onset_ts, frame_w, frame_h, source, model):
 
 
 def post_event(api, meta, clip, still, client=None, retries=3):
-    """POST multipart event; on final failure save to the outbox. Returns event id or None."""
+    """POST multipart event; on final failure save to the outbox. Returns event id or None.
+    Every try carries the same event_id, so a reply lost on the way back cannot create a second event."""
+    meta = {"event_id": uuid.uuid4().hex, **meta}
     client = client or httpx.Client(timeout=60)
     tok = os.environ.get("FLYTRAP_WORKER_TOKEN")
     headers = {"Authorization": f"Bearer {tok}"} if tok else {}
@@ -197,8 +199,8 @@ def post_event(api, meta, clip, still, client=None, retries=3):
             print(f"POST failed ({attempt + 1}/{retries}): {e}")
             if attempt < retries - 1:
                 time.sleep(2 ** attempt)
-    d = OUTBOX / uuid.uuid4().hex
-    d.mkdir(parents=True)
+    d = OUTBOX / meta["event_id"]
+    d.mkdir(parents=True, exist_ok=True)
     (d / "meta.json").write_text(json.dumps(meta))
     (d / "clip.mp4").write_bytes(clip)
     (d / "still.jpg").write_bytes(still)
@@ -212,8 +214,10 @@ def flush_outbox(api, client=None):
     for d in sorted(OUTBOX.glob("*")) if OUTBOX.exists() else []:
         meta = json.loads((d / "meta.json").read_text())
         clip, still = (d / "clip.mp4").read_bytes(), (d / "still.jpg").read_bytes()
-        shutil.rmtree(d)  # post_event re-saves under a new dir if it still fails
-        print(d.name, "->", post_event(api, meta, clip, still, client))
+        eid = post_event(api, {"event_id": d.name, **meta}, clip, still, client)
+        print(d.name, "->", eid)
+        if eid:  # only now: the saved copy may be the last one
+            shutil.rmtree(d)
 
 
 def load_predictor(kind, weights):
