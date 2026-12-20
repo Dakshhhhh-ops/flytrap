@@ -2,6 +2,16 @@
 
 Every number here was either measured by us on public data, with the script named, or comes from a published source that is linked. We did not estimate any tonnage ourselves.
 
+## India: where this fits
+
+Indian cities already have the cameras and are scored on keeping cleaned spots clean; current systems stop at a warning or a fine. FlyTrap turns the alarm into a verified cleanup.
+
+- **Cities are scored on it.** In the [Swachh Survekshan 2025-26 Toolkit](https://sbmurban.org/storage/app/media/pdf/Swachh-Survekshan-2025-26-Toolkit.pdf), indicator 1.4, "CTU transformation", is worth 100 marks: cleaned spots must "remain free from garbage hotspots and unattended waste", all wards are assessed for garbage vulnerable points (GVPs), and it is verified by "capturing photographs/videos". FlyTrap's before and after photos and its record of repeat spots are that evidence.
+- **Mumbai has the cameras.** The BMC counted 231 GVPs and had CCTV at 73 spots ([Free Press Journal, August 2026](https://www.freepressjournal.in/amp/mumbai/mumbai-bmc-eliminates-49-garbage-vulnerable-points-installs-cctv-cameras-at-73-dumping-prone-locations)); later 286 GVPs and CCTV at 130, plus an AI camera pilot in Mahim that plays a loudspeaker warning, where "civic employees must be deployed at the spot to take action" ([PTI via The Week, 29 October 2026](https://www.theweek.in/wire-updates/national/2026/10/29/bmc-deploys-ai-powered-camera-to-deter-garbage-dumping-in-public-places.amp.html)).
+- **Chennai** planned AI-powered CCTV at GVPs to fine people who dump ([DT Next, 24 October 2024](https://www.dtnext.in/amp/story/news/chennai/chennai-corporation-to-install-ai-powered-cameras-at-garbage-hotspots-808615)).
+- **Bengaluru residents** say cleared spots do not stay clear: "the garbage comes back again. Sometimes it remains here for weeks." ([South First, 12 August 2026](https://thesouthfirst.com/karnataka/bengaluru-garbage-drive-clears-hotspots-but-residents-say-gaps-remain-in-door-to-door-collection/)). Our ward-level check agrees: the 10% of Bengaluru wards with the most past dumping complaints got 52% of the next 90 days' complaints.
+- **What is missing:** these systems stop at a warning or a fine. FlyTrap adds the cleanup ticket, the after photo and the repeat-spot record.
+
 ## 1. Would cameras on a few spots see much? (measured)
 
 [scripts/world/coverage.py](../scripts/world/coverage.py) replays each city's public reports. Every 30 days it ranks the city's 50 m spots by their reports in the previous 180 days, then counts how many of the next 90 days' reports land on the top-ranked spots. The baseline is the same number of spots picked at random from those with a past report. Each row is the median over all cut-off dates (15 to 39 per city, only 3 for Paris, which has 15 months of data). Results are in [coverage.json](coverage.json).
@@ -39,17 +49,17 @@ Caveats: wards are large, so this shows where dumping persists, not which corner
 
 ## 3. What is lost (published figures, not our estimates)
 
-- **Money, Oakland:** cleanup of illegal dumping cost nearly $12 million in 2024-25, while paid dumping fines brought in just over $16,000 (Oakland City Auditor, April 2026; see the README).
-- **Weight, Paris:** the city collects 110,000 to 120,000 tonnes of bulky items a year, more than a third of it from the foot of buildings: nearly 320 tonnes every day ([Ville de Paris](https://www.paris.fr/pages/les-encombrants-un-service-public-hors-norme-17519), updated March 2024). The city says more than half of collected bulky items, or their parts, get a second life. Leaving an item on the street instead of booking the free pickup is illegal dumping, with a fine of €135 to €750 (same page).
-- **Value, India:** dealers paid an average of **₹7.65 a kilo** for cardboard scrap across India on 20 December 2026, so ₹7,650 a tonne ([scraprates.in](https://scraprates.in/navi-mumbai/cardboard-scrap-price)). Clean, flattened board is what the trade wants.
-- **What rain does:** paper mills expect bales at about 8% to 12% moisture and may reject wetter ones; "if they get wet, they go straight to the landfill" ([Recycling Product News](https://www.recyclingproductnews.com/article/44416/why-moisture-matters-in-paper-bales), March 2026). This is why tickets check the forecast and move dry recyclables up before rain.
+- **Money, Oakland:** cleanup of illegal dumping cost nearly $12 million in 2024-25, while paid dumping fines brought in just over $16,000 (Oakland City Auditor, 23 April 2026; see the README).
+- **Weight, Paris:** the city collects 110,000 to 120,000 tonnes of bulky items a year, more than a third of it from the foot of buildings: nearly 320 tonnes every day ([Ville de Paris](https://www.paris.fr/pages/les-encombrants-un-service-public-hors-norme-17519), updated March 2024). The city says half of them, or their components, get a second life. Leaving an item on the street instead of booking the free pickup is illegal dumping, with a fine of €135 to €750 (same page).
+- **Value, India:** cardboard scrap is listed at an India average of **₹7.65/kg** ([scraprates.in](https://scraprates.in/navi-mumbai/cardboard-scrap-price), 20 Dec 2026). The listing says clean, flattened board is what the trade wants.
+- **What rain does:** according to [Recycling Product News](https://www.recyclingproductnews.com/article/44416/why-moisture-matters-in-paper-bales) (March 2026), paper and cardboard "if they get wet, they go straight to the landfill", and mills expect bales at about 8% to 12% moisture and may reject wetter ones. We have no price for wet cardboard. This is why tickets check the forecast and move dry recyclables up before rain.
 
 Not measured: how many kilos of recyclable material were in the dumps we detected, and how much value rain removes from a soaked pile. The pilot will weigh what crews collect ([README](../README.md#the-pilot-we-want-to-run)).
 
 ## 4. Who benefits, and how
 
 - **City sanitation crews:** an exact job (a spot, a time, a clip, the waste type and where it goes) instead of a vague complaint. Repeat spots are flagged, and in the console the worklist puts dry recyclables before rain.
-- **Waste pickers and scrap dealers:** in India much of the dry recyclable waste is collected and sold by informal waste pickers and kabadiwalas, and India recycles only about 30% to 35% of the paper it uses ([Down To Earth](https://www.downtoearth.org.in/waste/turning-paper-to-purpose-a-cycle-of-hope-for-indias-recycling-industry)). Cardboard and paper picked up before the rain can still be sold; soaked board is often refused.
+- **Waste pickers and scrap dealers:** in India much of the dry recyclable waste is collected and sold by informal waste pickers and kabadiwalas, and India recycles only about 30% to 35% of the paper it uses ([Down To Earth](https://www.downtoearth.org.in/waste/turning-paper-to-purpose-a-cycle-of-hope-for-indias-recycling-industry)). Cardboard and paper picked up before the rain can still go to recycling.
 - **Residents:** the pile is gone sooner, and the corner is watched so it is less likely to fill up again unseen.
 - **Command-centre staff (ICCCs):** alarms arrive pre-sorted and blurred, so one person can clear them quickly. We have not yet timed a reviewer on real alarms.
 

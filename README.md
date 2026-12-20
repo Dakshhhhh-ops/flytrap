@@ -2,6 +2,8 @@
 
 **Cities point cameras at dumping spots to fine people. FlyTrap uses them to get the mattress picked up while it can still be recycled, then checks that the corner stays clean.**
 
+Indian cities already have the cameras and are scored on keeping cleaned spots clean; current systems stop at a warning or a fine. FlyTrap turns the alarm into a verified cleanup.
+
 [**Try the live demo**](https://dakshhhhh-ops.github.io/flytrap/) (drawn clips and example photos, nothing to install) · [Model card](docs/model-card.md) · [Privacy](docs/privacy.md)
 
 ![Cleanup tickets: mattresses come first with a note to collect them before rain, and repeat dumping spots are marked](docs/img/tickets.png)
@@ -22,7 +24,7 @@ Built for Arbiter Hacks V1, Theme track: Rethinking Waste.
 
 ## The waste problem, and how we measure success
 
-Dumped waste gets worse by waiting. A dry mattress can be recycled; recyclers can refuse a soaked one. And cleared corners fill up again, which Oakland's auditor calls a regular issue. Catching the dumper rarely helps: in Oakland, California, paid dumping fines brought in just over $16,000 in 2024-25, while the enforcement unit cost more than $2 million and cleanup nearly $12 million (City Auditor, April 2026). So FlyTrap spends the camera on the cleanup.
+Dumped waste gets worse by waiting. A dry mattress can be recycled; recyclers can refuse a soaked one. And cleared corners fill up again, which Oakland's auditor calls a regular issue. Catching the dumper rarely helps: in Oakland, California, paid dumping fines brought in just over $16,000 in 2024-25, while the enforcement unit cost more than $2 million and cleanup nearly $12 million (Oakland City Auditor, 23 April 2026). So FlyTrap spends the camera on the cleanup.
 
 Success is not the number of alarms. The console measures:
 
@@ -51,18 +53,28 @@ The detection method is not ours. It follows the action branch of [watch-the-act
 
 ## What's new
 
-| | Council enforcement CCTV | Report-a-pile apps (311, FixMyStreet) | [DumpSpot](https://github.com/gauripod/dumpspot.info) | FlyTrap |
-|---|---|---|---|---|
-| Goal | Identify and fine the dumper | Log a complaint with the council | A public map of hazards, to put pressure on civic bodies | Get the pile collected while it can be recycled, then keep the spot clean |
-| Finds a dump nobody reported | Only if someone reviews the footage | No | No | Yes: the camera flags it within a minute |
-| Where it works | Camera spots | Anywhere a person goes | Anywhere a person goes | Camera spots, plus photo reports from people |
-| People in the picture | Kept, to identify them | In residents' photos | Photos warned or removed when a face is found | Blurred before anything is saved; nobody is identified |
-| Who decides | An enforcement officer | Council staff | Nobody: reports go straight on the map | A person approves every ticket |
-| Proof of cleanup | No | Usually a status change | Not described | An after photo, the weight and the recycled share, or the ticket stays open |
-| Weather | No | No | A 7-day rain layer on the map | Each ticket checks the forecast, and recyclables move up before rain |
-| Spots that fill up again | No | Not used | A heat map of reports | Repeat flag, with the odds from 1,390,040 reports in 14 countries |
+| | Council enforcement CCTV | Report-a-pile apps (311, FixMyStreet) | [DumpSpot](https://github.com/gauripod/dumpspot.info) | [Mumbai BMC AI camera (Mahim pilot)](https://www.theweek.in/wire-updates/national/2026/10/29/bmc-deploys-ai-powered-camera-to-deter-garbage-dumping-in-public-places.amp.html) | FlyTrap |
+|---|---|---|---|---|---|
+| Goal | Identify and fine the dumper | Log a complaint with the council | A public map of hazards, to put pressure on civic bodies | Warn the dumper with a loudspeaker | Get the pile collected while it can be recycled, then keep the spot clean |
+| Finds a dump nobody reported | Only if someone reviews the footage | No | No | Yes: detects it and plays a warning | Yes: the camera flags it within a minute |
+| Where it works | Camera spots | Anywhere a person goes | Anywhere a person goes | Camera spots | Camera spots, plus photo reports from people |
+| People in the picture | Kept, to identify them | In residents' photos | Photos warned or removed when a face is found | Not described | Blurred before anything is saved; nobody is identified |
+| Who decides | An enforcement officer | Council staff | Nobody: reports go straight on the map | Civic staff must be sent to the spot to act | A person approves every ticket |
+| Proof of cleanup | No | Usually a status change | Not described | No ticket, no proof | An after photo, the weight and the recycled share, or the ticket stays open |
+| Weather | No | No | A 7-day rain layer on the map | Not described | Each ticket checks the forecast, and recyclables move up before rain |
+| Spots that fill up again | No | Not used | A heat map of reports | Not described | Repeat flag, with the odds from 1,390,040 reports in 14 countries |
 
 FlyTrap does not replace reporting: cameras only see their own corners. It works next to it, on the same ticket list.
+
+## India
+
+Indian cities already have the cameras and are scored on keeping cleaned spots clean; current systems stop at a warning or a fine. FlyTrap turns the alarm into a verified cleanup.
+
+- **Cities are scored on it.** In the [Swachh Survekshan 2025-26 Toolkit](https://sbmurban.org/storage/app/media/pdf/Swachh-Survekshan-2025-26-Toolkit.pdf), indicator 1.4, "CTU transformation", is worth 100 marks: cleaned spots must "remain free from garbage hotspots and unattended waste", all wards are assessed for garbage vulnerable points (GVPs), and it is verified by "capturing photographs/videos". FlyTrap's before and after photos and its record of repeat spots are that evidence.
+- **Mumbai has the cameras.** The BMC counted 231 GVPs and had CCTV at 73 spots ([Free Press Journal, August 2026](https://www.freepressjournal.in/amp/mumbai/mumbai-bmc-eliminates-49-garbage-vulnerable-points-installs-cctv-cameras-at-73-dumping-prone-locations)); later 286 GVPs and CCTV at 130, plus an AI camera pilot in Mahim that plays a loudspeaker warning, where "civic employees must be deployed at the spot to take action" ([PTI via The Week, 29 October 2026](https://www.theweek.in/wire-updates/national/2026/10/29/bmc-deploys-ai-powered-camera-to-deter-garbage-dumping-in-public-places.amp.html)).
+- **Chennai** planned AI-powered CCTV at GVPs to fine people who dump ([DT Next, 24 October 2024](https://www.dtnext.in/amp/story/news/chennai/chennai-corporation-to-install-ai-powered-cameras-at-garbage-hotspots-808615)).
+- **Bengaluru residents** say cleared spots do not stay clear: "the garbage comes back again. Sometimes it remains here for weeks." ([South First, 12 August 2026](https://thesouthfirst.com/karnataka/bengaluru-garbage-drive-clears-hotspots-but-residents-say-gaps-remain-in-door-to-door-collection/)). Our ward-level check agrees: the 10% of Bengaluru wards with the most past dumping complaints got 52% of the next 90 days' complaints.
+- **What is missing:** these systems stop at a warning or a fine. FlyTrap adds the cleanup ticket, the after photo and the repeat-spot record.
 
 ## Impact
 
@@ -70,7 +82,7 @@ Full details, sources and caveats: [docs/impact.md](docs/impact.md).
 
 - **A few cameras go a long way, measured in 13 cities:** cameras on the top 1% of spots, ranked by past reports, would have seen 1.5% to 10.5% of the next 90 days' reports, 4 to 17 times more than the same number of random spots. That is a small slice, so FlyTrap adds to public reporting rather than replacing it.
 - **India, at ward level:** in Bengaluru, the 10% of wards with the most dumping complaints received 52% of the next 90 days' complaints (192,517 BBMP complaints, 2020 to 2026). Wards are coarse, so this is labelled ward level.
-- **What is lost:** Oakland spent nearly $12 million on cleanup in 2024-25. Paris collects 110,000 to 120,000 tonnes of bulky items a year, about 320 tonnes a day from its pavements (Ville de Paris). Dry cardboard sells for about ₹7.65 a kilo in India (20 December 2026); mills may reject wet paper bales.
+- **What is lost:** Oakland spent nearly $12 million on cleanup in 2024-25 (Oakland City Auditor, 23 April 2026). Paris collects 110,000 to 120,000 tonnes of bulky items a year, about 320 tonnes a day from its pavements (Ville de Paris). Cardboard scrap is listed at an India average of ₹7.65/kg (scraprates.in, 20 Dec 2026), and wet paper and cardboard "go straight to the landfill" (Recycling Product News, March 2026).
 - **Who gains:** crews get exact jobs instead of vague complaints, waste pickers and scrap dealers get cardboard and paper before the rain ruins them, and residents get their corner back sooner.
 - **Not measured yet:** kilos recovered by FlyTrap, and the value rain takes. The pilot weighs both.
 
@@ -78,7 +90,7 @@ Full details, sources and caveats: [docs/impact.md](docs/impact.md).
 
 - **Who:** the sanitation team that already handles dumping reports. One person reviews clips, and crews work from the ticket list on a phone.
 - **Where:** a few known dumping corners that already have a camera. In Oakland, 50 well-placed cameras would have had only 6% to 8% of the next year's reports in view, so this adds to public reporting and does not replace it.
-- **What it needs:** one computer with a small GPU per camera (we used a laptop with an RTX 4050) and one small server for the console. There are no paid APIs and no cloud service. The laptop we tested costs about ₹87,000 (December 2026), so about ₹29,000 per camera when one busy camera shares it with two quiet ones, because windows where nothing moves never reach the GPU. Prices, sources and what we have not timed are in [docs/cost.md](docs/cost.md).
+- **What it needs:** one computer with a small GPU per camera (we used a laptop with an RTX 4050) and one small server for the console. There are no paid APIs and no cloud service. The laptop we tested was listed at about ₹87,000 as of 28 Aug 2026, so about ₹29,000 per camera when one busy camera shares it with two quiet ones, because windows where nothing moves never reach the GPU. Prices, sources and what we have not timed are in [docs/cost.md](docs/cost.md).
 - **In India:** every one of the 100 Smart Cities Mission cities has a working Integrated Command and Control Centre (ICCC), the 100 cities have installed more than 83,000 CCTV cameras, and 48 of them already use their ICCC to track door-to-door waste collection ([PIB, Ministry of Housing and Urban Affairs, December 2024](https://static.pib.gov.in/WriteReadData/specificdocs/documents/2024/dec/doc20241210468201.pdf)). That is where FlyTrap fits: the cameras and the staff watching them are already in one room, so ICCC staff would review the alarms and send the tickets to the city's sanitation crews.
 - **What to expect:** about 25 false alarms per hour of busy footage. Where that is too many, `--min-confidence 0.8` cuts it to about 4 an hour and finds 55% of dumps.
 

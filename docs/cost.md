@@ -4,7 +4,7 @@ Prices were looked up on 21 December 2026. They change often, so check them agai
 
 | Option | Price | Timed with FlyTrap? | Cameras it can watch | Per camera |
 |---|---|---|---|---|
-| Laptop with an RTX 4050 (6 GB), the one we used | ₹86,990, lowest listing in India ([GPUPrix](https://gpuprix.com/india/gpus/geforce-rtx-4050-laptop), June 2026) | Yes | 1 busy camera, or 1 busy + 2 quiet (tried once, 12 min) | ₹87,000 alone, about ₹29,000 when shared by 3 |
+| Laptop with an RTX 4050 (6 GB), the one we used | ₹86,990, lowest listing in India as of 28 Aug 2026 ([GPUPrix](https://gpuprix.com/india/gpus/geforce-rtx-4050-laptop); 12-month median ₹83,990) | Yes | 1 busy camera, or 1 busy + 2 quiet (tried once, 12 min) | ₹87,000 alone, about ₹29,000 when shared by 3 |
 | Used RTX 3060 (12 GB) card in a desktop | ₹15,000 for one sale in June 2026 ([TechEnclave price guide](https://techenclave.com/market/price-guide/computer-components/gpus-graphics-cards)); sellers ask up to about ₹30,000 ([TechEnclave](https://techenclave.com/t/how-much-to-pay-for-rtx-3060/446722)). The PC around it is not priced. | No | Not measured | Not measured |
 | Cloud GPU, RTX 3090 rented by the hour | $0.22 an hour on RunPod's community cloud ([RunPod](https://www.runpod.io/gpu-models/rtx-3090)), so about $160 for a month of 24-hour use, about ₹14,000 at ₹90 to the dollar | No | Not measured | About ₹14,000 a month if one GPU watches one camera |
 
