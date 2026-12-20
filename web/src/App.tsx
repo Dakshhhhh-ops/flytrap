@@ -18,6 +18,7 @@ export default function App() {
   const [sizes, setSizes] = useState<Record<string, Size>>({}) // corrections to the automatic size, by event
   const [wastes, setWastes] = useState<Record<string, Waste>>({})
 
+  const byKey = useRef(false) // scroll to the active card only once J or K is used, not when the page opens
   const decided = useRef(new Set<string>()) // a poll that began before a decision must not bring the card back
 
   const toast = useCallback((text: string) => {
@@ -70,6 +71,7 @@ export default function App() {
       if ((e.target as HTMLElement).closest('input, select, textarea')) return
       const ev = list[cur]
       const k = e.key.toLowerCase()
+      if (k === 'j' || k === 'k') byKey.current = true
       if (k === 'j') setIdx(Math.min(cur + 1, list.length - 1))
       else if (k === 'k') setIdx(Math.max(cur - 1, 0))
       else if (k === 'a' && ev) decide(ev)
@@ -112,7 +114,7 @@ export default function App() {
               <p className="keys">Keys: <kbd>A</kbd> approve · <kbd>R</kbd> reject (not dumping) · <kbd>J</kbd>/<kbd>K</kbd> next/previous</p>
               <ol className="queue">
                 {list.map((ev, i) => (
-                  <Card key={ev.id} ev={ev} active={i === cur} onFocus={() => setIdx(i)} onDecide={decide}
+                  <Card key={ev.id} ev={ev} active={i === cur} follow={byKey.current} onFocus={() => setIdx(i)} onDecide={decide}
                     size={sizes[ev.id] ?? ev.size_estimate} onSize={(s) => setSizes((m) => ({ ...m, [ev.id]: s }))}
                     waste={wastes[ev.id] ?? 'mixed'} onWaste={(w) => setWastes((m) => ({ ...m, [ev.id]: w }))} />
                 ))}
@@ -159,15 +161,15 @@ function ReviewerForm({ onSave }: { onSave: (name: string) => void }) {
   )
 }
 
-function Card({ ev, active, size, waste, onFocus, onSize, onWaste, onDecide }: {
-  ev: Event; active: boolean; size: Size; onFocus: () => void; onSize: (s: Size) => void; waste: Waste; onWaste: (w: Waste) => void; onDecide: (ev: Event, reason?: RejectReason) => void
+function Card({ ev, active, follow, size, waste, onFocus, onSize, onWaste, onDecide }: {
+  ev: Event; active: boolean; follow: boolean; size: Size; onFocus: () => void; onSize: (s: Size) => void; waste: Waste; onWaste: (w: Waste) => void; onDecide: (ev: Event, reason?: RejectReason) => void
 }) {
   const [reason, setReason] = useState<RejectReason>('not_dumping')
   return (
     <li
       className={`card${active ? ' active' : ''}`}
       onFocusCapture={onFocus}
-      ref={(el) => { if (active && el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }}
+      ref={(el) => { if (active && follow && el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }}
       aria-current={active || undefined}
     >
       <video src={ev.clip_url} poster={ev.still_url} autoPlay muted loop playsInline controls

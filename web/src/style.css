@@ -92,3 +92,4 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 .note.dry { color: var(--focus); }
 .demo { margin: 0; padding: .5rem 1.5rem; background: #fef3c7; border-bottom: 1px solid #d97706; font-weight: 600; }
 .demo a { color: var(--accent-dark); }
+@media (hover: none) { .keys { display: none; } }
