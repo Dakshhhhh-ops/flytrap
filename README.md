@@ -61,6 +61,15 @@ The detection method is not ours. It follows the action branch of [watch-the-act
 - Clips are deleted after 30 days (`FLYTRAP_KEEP_DAYS`): rejected ones counted from the decision, approved ones from the cleanup.
 - If the network drops, the blurred event is kept and sent later. Sending it twice still makes one event.
 
+## The pilot we want to run
+
+- **Where:** one ward or campus, at 3 dumping spots that already have a camera. Pick them from the place's own complaint records: in every city we checked, the most-reported spots are the most likely to be dumped on again.
+- **Who:** one reviewer from the sanitation team, and the crew that already does pickups.
+- **How long:** two weeks with FlyTrap, compared with the same three spots' complaint records for the two weeks before.
+- **What we measure** (the console records all of it): hours from dump to clean; kilos removed, and kilos recycled or reused; days each cleaned spot stays clean; false alarms per camera per day; reviewer minutes per day; and dumps the cameras missed, meaning complaints at those spots with no matching FlyTrap event.
+- **When we stop:** if reviewing costs the team more time than it saves, or a clip shows someone who can be identified.
+- We publish every number, misses included.
+
 ## Repository layout
 
 ```
