@@ -1,0 +1,62 @@
+{
+ "flytrap/hull_a": {
+  "truth_s": 42,
+  "alarm_s": 50.0,
+  "confidence": 0.98,
+  "verdict": "caught"
+ },
+ "flytrap/hull_a_neg": {
+  "truth_s": null,
+  "alarm_s": 18.0,
+  "confidence": 0.53,
+  "verdict": "false alarm"
+ },
+ "flytrap/hull_b": {
+  "truth_s": 23,
+  "alarm_s": 28.0,
+  "confidence": 0.74,
+  "verdict": "caught"
+ },
+ "flytrap/telford": {
+  "truth_s": 14,
+  "alarm_s": 11.0,
+  "confidence": 0.75,
+  "verdict": "caught"
+ },
+ "flytrap/croydon3": {
+  "truth_s": 3.1000000000000014,
+  "alarm_s": 13.0,
+  "confidence": 0.52,
+  "verdict": "caught"
+ },
+ "framediff/hull_a": {
+  "truth_s": 42,
+  "alarm_s": 42.2,
+  "confidence": 0.32,
+  "verdict": "caught"
+ },
+ "framediff/hull_a_neg": {
+  "truth_s": null,
+  "alarm_s": null,
+  "confidence": null,
+  "verdict": "correct: no alarm"
+ },
+ "framediff/hull_b": {
+  "truth_s": 23,
+  "alarm_s": 21.1,
+  "confidence": 0.15,
+  "verdict": "caught"
+ },
+ "framediff/telford": {
+  "truth_s": 14,
+  "alarm_s": 1.2,
+  "confidence": 0.27,
+  "verdict": "wrong time (-12.8 s)"
+ },
+ "framediff/croydon3": {
+  "truth_s": 3.1000000000000014,
+  "alarm_s": 1.1,
+  "confidence": 0.12,
+  "verdict": "caught"
+ }
+}

@@ -16,6 +16,8 @@ FlyTrap finds the second waste is dumped in CCTV footage, blurs the people, and 
 
 Still too many false alarms to run without a person, so a person approves every ticket.
 
+**On real council CCTV** it has never seen (UK fly-tipping appeals from Hull, Telford and Croydon), it caught all 4 dumps and raised 1 false alarm, on what looks like a video glitch. Four dumps are too few to prove much, and a simple frame-difference baseline caught 3 of them ([clips and details](docs/real-cctv.md)).
+
 Built for Arbiter Hacks V1, Theme track: Rethinking Waste.
 
 ## The waste problem, and how we measure success
