@@ -12,6 +12,8 @@ import sqlite3
 import statistics
 import subprocess
 import threading
+import urllib.parse
+import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -38,11 +40,14 @@ SIZE_WEIGHT = {"small": 1, "medium": 2, "large": 3}
 HEAD_START = 2  # hours added to every age, so that size already counts for a dump that just happened
 # where each kind of waste should go; what really happened is recorded as recovered_kg when the ticket is closed
 DESTINATION = {"mattress": "recycle", "e-waste": "recycle", "cardboard": "recycle", "paper": "recycle", "wood": "recycle",
-               "construction": "recycle", "furniture": "reuse", "mixed": "landfill"}
+               "construction": "recycle", "furniture": "reuse", "mixed": "landfill",
+               "tyre": "recycle", "container": "recycle", "cups": "landfill"}
 KEEP_DRY = {"mattress", "cardboard", "paper", "wood"}  # recyclable only while dry, so these go first
+HOLDS_WATER = {"tyre", "container", "cups", "furniture"}  # standing water where Aedes (dengue) mosquitoes breed
 DRY_WEIGHT = 2  # a choice, not fitted: a dry mattress outranks a same-size pile of twice its age
 REPEAT_DAYS = 90  # a dump this soon after another at the same spot counts as a repeat
-WasteType = Literal["mattress", "e-waste", "cardboard", "paper", "wood", "construction", "furniture", "mixed"]
+WasteType = Literal["mattress", "e-waste", "cardboard", "paper", "wood", "construction", "furniture", "mixed",
+                    "tyre", "container", "cups"]
 CAMERAS = {c["camera_id"]: c for c in json.loads((API_DIR / "cameras.json").read_text())}
 
 SCHEMA = """
@@ -50,7 +55,7 @@ CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, camera_id TEXT, onset_ts
   dump_type TEXT, confidence REAL, bbox TEXT, size_estimate TEXT, source TEXT, model TEXT,
   clip TEXT, still TEXT, status TEXT, created_at TEXT, reviewed_at TEXT);
 CREATE TABLE IF NOT EXISTS tickets (id TEXT PRIMARY KEY, event_id TEXT, status TEXT, created_at TEXT, closed_at TEXT,
-  waste_type TEXT, after_photo TEXT, weight_kg REAL, recovered_kg REAL);
+  waste_type TEXT, after_photo TEXT, weight_kg REAL, recovered_kg REAL, open311 TEXT, open311_id TEXT);
 CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, who TEXT, what TEXT, event_id TEXT,
   reason TEXT, note TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS cameras (camera_id TEXT PRIMARY KEY, seen_at TEXT);
@@ -103,7 +108,7 @@ def db() -> sqlite3.Connection:
     con.row_factory = sqlite3.Row
     con.executescript(SCHEMA)
     have = {r["name"] for r in con.execute("PRAGMA table_info(tickets)")}
-    for col in ("waste_type TEXT", "after_photo TEXT", "weight_kg REAL", "recovered_kg REAL"):
+    for col in ("waste_type TEXT", "after_photo TEXT", "weight_kg REAL", "recovered_kg REAL", "open311 TEXT", "open311_id TEXT"):
         if col.split()[0] not in have:  # database made before cleanups were recorded
             con.execute(f"ALTER TABLE tickets ADD COLUMN {col}")
     return con
@@ -144,6 +149,7 @@ def ticket_out(r: sqlite3.Row) -> dict:
             "lat": c["lat"], "lon": c["lon"], "size_estimate": r["size_estimate"], "still_url": media_url(r["still"]), "status": r["status"],
             "onset_ts": r["onset_ts"], "created_at": r["created_at"], "closed_at": r["closed_at"],
             "waste_type": waste, "destination": DESTINATION[waste], "keep_dry": waste in KEEP_DRY,
+            "holds_water": waste in HOLDS_WATER, "open311": r["open311"], "open311_id": r["open311_id"],
             "earlier_dumps": r["earlier_dumps"], "dumped_again": bool(r["closed_at"] and r["next_dump"]),
             "clean_days": round((parse(clean_until) - end).total_seconds() / 86400, 2) if r["closed_at"] else None,
             "after_url": media_url(r["after_photo"]),
@@ -394,11 +400,69 @@ def review(eid: str, status: str, who: str, reason: Optional[str], note: str, ti
 _negatives = threading.Lock()  # held over the decision and its line in hard_negatives.jsonl, so that the two agree
 
 
+def public_still(name: Optional[str]) -> Optional[str]:
+    """Absolute link to the blurred still for other systems; needs FLYTRAP_PUBLIC_URL. Clips and after photos stay private."""
+    base = os.environ.get("FLYTRAP_PUBLIC_URL", "")
+    return f"{base.rstrip('/')}/open311/v2/media/{name}" if base and name else None
+
+
+def send_open311(t: dict, still: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    """POST a new ticket to the city's Open311 GeoReport v2 server: ("sent", id), ("not sent", None), or (None, None) when
+    not configured. Never raises: the ticket already exists and must stay."""
+    url, key = os.environ.get("OPEN311_URL"), os.environ.get("OPEN311_API_KEY")
+    if not url or not key:
+        return None, None
+    form = {"api_key": key, "service_code": os.environ.get("OPEN311_SERVICE_CODE", "illegal_dumping"), "lat": t["lat"], "long": t["lon"],
+            "description": f"Illegal dumping: {t['size_estimate']} pile of {t['waste_type']} waste at {t['camera_name']}, "
+                           f"seen {t['onset_ts']}. FlyTrap ticket {t['id']}"}
+    if link := public_still(still):
+        form["media_url"] = link
+    try:
+        if t["lat"] is None:
+            raise ValueError("no coordinates")
+        # shortcut: one try inside the approval request, 5 s; add a retry queue if the city's server is often down
+        req = urllib.request.Request(url.rstrip("/") + "/requests.json", urllib.parse.urlencode(form).encode())
+        with urllib.request.urlopen(req, timeout=5) as r:
+            first = json.loads(r.read(1 << 20))[0]
+        return "sent", str(first.get("service_request_id") or first["token"])
+    except Exception as e:  # any answer that is not an id counts as not sent
+        log.warning("Open311: ticket %s not sent: %s", t["id"], type(e).__name__)
+        return "not sent", None
+
+
 @app.post("/api/events/{eid}/approve", dependencies=[reviewer_auth])
 def approve(eid: str, body: ApproveSized):
     tid = uuid.uuid4().hex
     review(eid, "approved", body.reviewer, None, body.note, ticket=tid, size=body.size, waste_type=body.waste_type)
-    return ticket_out(query(TICKET_SQL + " WHERE t.id = ?", (tid,))[0])
+    row = query(TICKET_SQL + " WHERE t.id = ?", (tid,))[0]
+    t = ticket_out(row)
+    t["open311"], t["open311_id"] = send_open311(t, row["still"])
+    if t["open311"]:
+        con = db()
+        try:
+            with con:
+                con.execute("UPDATE tickets SET open311 = ?, open311_id = ? WHERE id = ?", (t["open311"], t["open311_id"], tid))
+        finally:
+            con.close()
+    return t
+
+
+@app.get("/open311/v2/requests.json", dependencies=[reviewer_auth])
+def open311_requests(status: Optional[Literal["open", "closed"]] = None):
+    """FlyTrap tickets in the Open311 GeoReport v2 format. Read-only."""
+    rows = query(TICKET_SQL + (" WHERE t.status = ?" if status else "") + " ORDER BY t.created_at DESC", (status,) if status else ())
+    return [{"service_request_id": t["id"], "status": t["status"], "service_name": "Illegal dumping", "service_code": "illegal_dumping",
+             "description": f"{t['size_estimate']} pile of {t['waste_type']} waste at {t['camera_name']}",
+             "requested_datetime": t["created_at"], "updated_datetime": t["closed_at"] or t["created_at"],
+             "lat": t["lat"], "long": t["lon"], "media_url": public_still(r["still"])} for r in rows for t in [ticket_out(r)]]
+
+
+@app.get("/open311/v2/media/{name}")
+def open311_media(name: str):
+    """The blurred still of an approved dump, without a login: the city's server cannot send our token. Off by default."""
+    if not os.environ.get("FLYTRAP_PUBLIC_URL") or not query("SELECT 1 FROM events WHERE still = ? AND status = 'approved'", (name,)):
+        raise HTTPException(404, "not found")
+    return clip_file(name)
 
 
 @app.post("/api/events/{eid}/reject", dependencies=[reviewer_auth])

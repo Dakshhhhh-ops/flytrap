@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { LIGHT, weatherAt, weatherText, worklist, type Weather } from './rain'
-import { ago, api, byPriority, cleanPhoto, days, DEMO, duration, Locked, newestFirst, priorityLevel, refillOdds, WASTE, type Event, type RejectReason, type Size, type Stats, type Ticket, type Waste } from './api'
+import { ago, api, byPriority, cleanPhoto, co2Note, days, DEMO, duration, Locked, newestFirst, priorityLevel, refillOdds, WASTE, wasteName, type Event, type RejectReason, type Size, type Stats, type Ticket, type Waste } from './api'
 import MapView from './MapView'
 
 type Tab = 'queue' | 'map' | 'tickets'
@@ -262,7 +262,7 @@ function Card({ ev, active, follow, size, waste, onFocus, onSize, onWaste, onDec
             <dt><label htmlFor={`w-${ev.id}`}>Waste type</label></dt>
             <dd>
               <select id={`w-${ev.id}`} value={waste} onChange={(e) => onWaste(e.target.value as Waste)}>
-                {WASTE.map((w) => <option key={w} value={w}>{w[0].toUpperCase() + w.slice(1)}</option>)}
+                {WASTE.map((w) => <option key={w} value={w}>{wasteName(w)[0].toUpperCase() + wasteName(w).slice(1)}</option>)}
               </select>
             </dd>
           </div>
@@ -321,7 +321,7 @@ function Tickets({ toast, reviewer, onChange, reload }: { reload: number; toast:
       {!DEMO && <button className="secondary export" onClick={() => download().catch((e) => toast(`Could not export: ${(e as Error).message}`))}>Export all as CSV</button>}
       {open.length === 0 ? <p>No open tickets.</p> : (
         <table className="tickets">
-          <caption>Open cleanup tickets: recyclables with rain likely first, then highest priority</caption>
+          <caption>Open cleanup tickets: when rain is coming, waste that holds water and then recyclables first, then highest priority</caption>
           <thead><tr><th scope="col">Pile</th><th scope="col">Camera</th><th scope="col">Size</th><th scope="col">Waste</th><th scope="col">Priority</th><th scope="col">Created</th><th scope="col"><span className="sr">Action</span></th></tr></thead>
           <tbody>
             {open.map((t) => (
@@ -330,9 +330,10 @@ function Tickets({ toast, reviewer, onChange, reload }: { reload: number; toast:
                   <td><img src={t.still_url} alt={`Blurred still of dumped waste at ${t.camera_name}`} /></td>
                   <td>{t.camera_name}{t.earlier_dumps > 0 && <span className="note">Repeat spot: {t.earlier_dumps + 1} dumps in 90 days. {refillOdds(t.earlier_dumps)}</span>}</td>
                   <td data-label="Size">{t.size_estimate}</td>
-                  <td data-label="Waste">{t.waste_type} → <strong>{t.destination}</strong>{t.keep_dry && <span className="note dry">Collect before rain: recyclers can refuse it wet</span>}
-                    {weather[t.id] && <span className={`note weather w-${weather[t.id].level}`}><span className="dot" aria-hidden="true" />{weatherText(weather[t.id])}{t.keep_dry && weather[t.id].level === 'likely' && ': moved to the top'}{t.keep_dry && weather[t.id].level === 'possible' && priorityLevel(t.priority) !== 'high' && ': moved up one level'}</span>}
-                    {weather[t.id]?.wind && LIGHT.includes(t.waste_type) && <span className="note weather w-possible"><span className="dot" aria-hidden="true" />Wind up to {weather[t.id].wind!.kmh} km/h from {weather[t.id].wind!.time}: light waste can blow away</span>}</td>
+                  <td data-label="Waste">{wasteName(t.waste_type)} → <strong>{t.destination}</strong>{t.holds_water && <span className="note"><span className="badge high" style={{ textTransform: 'none' }}>Holds water: mosquito risk</span></span>}{t.keep_dry && <span className="note dry">Collect before rain: recyclers can refuse it wet</span>}
+                    {weather[t.id] && <span className={`note weather w-${weather[t.id].level}`}><span className="dot" aria-hidden="true" />{weatherText(weather[t.id])}{t.holds_water && weather[t.id].level !== 'dry' && ': moved to the top'}{t.keep_dry && weather[t.id].level === 'likely' && ': moved up'}{t.keep_dry && weather[t.id].level === 'possible' && priorityLevel(t.priority) !== 'high' && ': moved up one level'}</span>}
+                    {weather[t.id]?.wind && LIGHT.includes(t.waste_type) && <span className="note weather w-possible"><span className="dot" aria-hidden="true" />Wind up to {weather[t.id].wind!.kmh} km/h from {weather[t.id].wind!.time}: light waste can blow away</span>}
+                    {t.open311 && <span className="note">Open311: {t.open311 === 'sent' ? `sent, request ${t.open311_id}` : 'not sent'}</span>}</td>
                   <td data-label="Priority"><span className={`badge ${priorityLevel(t.priority)}`}>{priorityLevel(t.priority)}</span> {t.priority.toFixed(1)}</td>
                   <td data-label="Created" title={fmtTime(t.created_at)}>{ago(t.created_at)}</td>
                   <td><button className="secondary" aria-expanded={closing === t.id} disabled={!reviewer} title={reviewer ? undefined : 'Enter your name in the review queue first'} onClick={() => setClosing(closing === t.id ? null : t.id)}>Mark cleaned up</button></td>
@@ -363,9 +364,9 @@ function Tickets({ toast, reviewer, onChange, reload }: { reload: number; toast:
                 <td data-label="Before"><img src={t.still_url} alt={`Waste at ${t.camera_name} before cleanup`} /></td>
                 <td data-label="After">{t.after_url ? <img src={t.after_url} alt={`${t.camera_name} after cleanup`} /> : '–'}</td>
                 <td>{t.camera_name}</td>
-                <td data-label="Waste">{t.waste_type}</td>
+                <td data-label="Waste">{wasteName(t.waste_type)}</td>
                 <td data-label="Removed">{t.weight_kg == null ? '–' : `${t.weight_kg} kg`}</td>
-                <td data-label="Recycled or reused">{t.recovered_kg == null ? '–' : `${t.recovered_kg} kg`}</td>
+                <td data-label="Recycled or reused">{t.recovered_kg == null ? '–' : `${t.recovered_kg} kg`}{co2Note(t.waste_type, t.recovered_kg) && <span className="note">{co2Note(t.waste_type, t.recovered_kg)}</span>}</td>
                 <td data-label="Dump to clean">{duration(t.onset_ts, t.closed_at!)}</td>
                 <td data-label="Ticket to clean">{duration(t.created_at, t.closed_at!)}</td>
                 <td data-label="Since cleanup">{t.dumped_again ? <strong>Dumped again after {days(t.clean_days!)}</strong> : <>No new dump for {days(t.clean_days!)}{t.clean_days! < 90 && <span className="note">{refillOdds(t.earlier_dumps)}</span>}</>}</td>
@@ -399,7 +400,7 @@ function CloseForm({ ticket, onSave }: { ticket: Ticket; onSave: (photo: Blob, k
 
   return (
     <form className="close" onSubmit={submit}>
-      <p>Suggested destination for {ticket.waste_type} waste: <strong>{ticket.destination}</strong>. Keep people and number plates out of the photo, it is not blurred.</p>
+      <p>Suggested destination for {wasteName(ticket.waste_type)}: <strong>{ticket.destination}</strong>. Keep people and number plates out of the photo, it is not blurred.</p>
       {ticket.earlier_dumps > 0 && <p>This spot was dumped on {ticket.earlier_dumps + 1} times in 90 days. Once it is clear, leave a sign or a free bulky-pickup notice, so that it does not refill.</p>}
       {DEMO ? <p>Demo: a stand-in picture is used, nothing is uploaded.</p>
         : <label>After photo <input type="file" accept="image/*" required onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>}

@@ -60,5 +60,6 @@ The city's own records-retention and surveillance-technology rules take preceden
 - No licence plate reading.
 - No face recognition or face matching.
 - No tracking of a person across cameras. ByteTrack identities exist only inside one video's feature extraction and are reduced to counts.
+- Open311 is off unless `OPEN311_URL` and `OPEN311_API_KEY` are set. Then each approved ticket sends its place, time, waste type, size and ticket number to that server, never the reviewer's name or note. With `FLYTRAP_PUBLIC_URL` also set, it sends a link to the blurred still, and the stills of approved dumps can be opened by anyone who has the link. Clips and after photos never are. Undoing an approval does not withdraw a request that was already sent.
 - No personal data to the weather service. To show the rain clock, the reviewer's browser sends each open ticket's camera coordinates, rounded to the camera's position and nothing else, to Open-Meteo.
 - No sharing with enforcement. Exporting clips for citations would need a separate policy decision and is out of scope.

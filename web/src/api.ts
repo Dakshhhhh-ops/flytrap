@@ -1,7 +1,17 @@
 // Typed client for the FlyTrap API (docs/CONTRACT.md, API section).
 export type Size = 'small' | 'medium' | 'large'
-export const WASTE = ['mixed', 'mattress', 'furniture', 'e-waste', 'cardboard', 'paper', 'wood', 'construction'] as const
+export const WASTE = ['mixed', 'mattress', 'furniture', 'e-waste', 'cardboard', 'paper', 'wood', 'construction', 'tyre', 'container', 'cups'] as const
 export type Waste = typeof WASTE[number]
+const WASTE_NAME: Partial<Record<Waste, string>> = { container: 'container or bucket', cups: 'plastic or thermocol cups', furniture: 'broken furniture' }
+export const wasteName = (w: Waste) => WASTE_NAME[w] ?? w
+
+/** kg CO2e avoided per kg recycled instead of landfilled: US EPA WARM v16 (Dec 2023), Exhibit 1-1, converted from
+ *  tonnes per short ton: cardboard (3.14 + 0.18) / 0.907, mixed paper (3.55 + 0.07) / 0.907. Other waste: no figure. */
+const CO2E: Partial<Record<Waste, number>> = { cardboard: 3.66, paper: 3.99 }
+export function co2Note(w: Waste, recycledKg: number | null): string | null {
+  const f = CO2E[w]
+  return f && recycledKg ? `≈ ${(recycledKg * f).toFixed(1)} kg CO2e avoided (US EPA WARM v16, Dec 2023, indicative)` : null
+}
 export type RejectReason = 'not_dumping' | 'duplicate' | 'other'
 
 export interface Event {
@@ -42,6 +52,9 @@ export interface Ticket {
   recovered_kg: number | null
   priority: number
   keep_dry: boolean
+  holds_water: boolean // mosquito breeding risk
+  open311: 'sent' | 'not sent' | null // null: not set up
+  open311_id: string | null
   earlier_dumps: number
   dumped_again: boolean
   clean_days: number | null

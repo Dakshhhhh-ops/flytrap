@@ -6,6 +6,7 @@ const HOUR = 3_600_000
 const WEIGHT: Record<Size, number> = { small: 1, medium: 2, large: 3 }
 const DESTINATION: Record<Waste, Ticket['destination']> = {
   mattress: 'recycle', 'e-waste': 'recycle', cardboard: 'recycle', paper: 'recycle', wood: 'recycle', construction: 'recycle', furniture: 'reuse', mixed: 'landfill',
+  tyre: 'recycle', container: 'recycle', cups: 'landfill',
 }
 const ago = (h: number) => new Date(Date.now() - h * HOUR).toISOString()
 const hours = (from: string, to = new Date().toISOString()) => Math.max(0, (Date.parse(to) - Date.parse(from)) / HOUR)
@@ -44,7 +45,8 @@ const ticket = (r: Row): Ticket => {
     still_url: r.still_url!, status: t.closed ? 'closed' : 'open', created_at: t.created, closed_at: t.closed ?? null, onset_ts: r.onset_ts,
     waste_type: t.waste, destination: DESTINATION[t.waste], after_url: t.closed ? r.after : null, weight_kg: t.kg ?? null,
     recovered_kg: t.recovered ?? null, priority: (hours(r.onset_ts, t.closed) + 2) * WEIGHT[r.size_estimate] * (dry ? 2 : 1),
-    keep_dry: dry, earlier_dumps: t.earlier, dumped_again: false, clean_days: t.closed ? hours(t.closed) / 24 : null,
+    keep_dry: dry, holds_water: (['tyre', 'container', 'cups', 'furniture'] as Waste[]).includes(t.waste), open311: null, open311_id: null,
+    earlier_dumps: t.earlier, dumped_again: false, clean_days: t.closed ? hours(t.closed) / 24 : null,
   }
 }
 

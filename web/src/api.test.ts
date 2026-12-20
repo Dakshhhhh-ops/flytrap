@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { ago, api, byPriority, duration, priorityLevel, REFILL, refillOdds, type Ticket } from './api'
+import { ago, api, byPriority, co2Note, duration, priorityLevel, REFILL, refillOdds, type Ticket } from './api'
 import world from '../../docs/world-dumping.json'
 
 const session = new Map<string, string>()
@@ -63,4 +63,10 @@ test('ago formats minutes, hours and days', () => {
   expect(ago('2026-12-10T11:15:00Z', now)).toBe('45 min ago')
   expect(ago('2026-12-10T09:00:00Z', now)).toBe('3 h ago')
   expect(ago('2026-12-07T12:00:00Z', now)).toBe('3 days ago')
+})
+
+test('CO2e is shown for recycled cardboard and paper only', () => {
+  expect(co2Note('cardboard', 10)).toBe('≈ 36.6 kg CO2e avoided (US EPA WARM v16, Dec 2023, indicative)')
+  expect(co2Note('paper', 10)).toContain('39.9 kg')
+  expect([co2Note('mattress', 10), co2Note('cardboard', 0), co2Note('paper', null)]).toEqual([null, null, null])
 })

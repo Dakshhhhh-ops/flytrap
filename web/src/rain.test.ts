@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { outlook, weatherAt, weatherText, worklist, type Forecast } from './rain'
+import { outlook, weatherAt, weatherText, worklist, type Forecast, type Level } from './rain'
 
 // A fixed Open-Meteo answer for a spot in India (UTC+5:30), hourly values from 10:00 UTC; now is 10:30 UTC.
 const now = Date.parse('2026-12-21T10:30:00Z')
@@ -40,12 +40,27 @@ test('a failed or malformed forecast shows nothing', async () => {
 test('worklist: rain likely on to the top, rain possible up one level, other waste unchanged', () => {
   const level = (p: number) => (p >= 24 ? 0 : p >= 6 ? 1 : 2)
   const t = [
-    { id: 'big', keep_dry: false, priority: 30 },
-    { id: 'wet-card', keep_dry: true, priority: 2 },
-    { id: 'maybe-mattress', keep_dry: true, priority: 7 },
-    { id: 'rain-on-mixed', keep_dry: false, priority: 8 },
+    { id: 'big', keep_dry: false, holds_water: false, priority: 30 },
+    { id: 'wet-card', keep_dry: true, holds_water: false, priority: 2 },
+    { id: 'maybe-mattress', keep_dry: true, holds_water: false, priority: 7 },
+    { id: 'rain-on-mixed', keep_dry: false, holds_water: false, priority: 8 },
   ]
   const w = { 'wet-card': { level: 'likely', at: 1, time: '', chance: 90 }, 'maybe-mattress': { level: 'possible', at: 1, time: '', chance: 40 },
     'rain-on-mixed': { level: 'likely', at: 1, time: '', chance: 90 } } as const
   expect(t.sort(worklist(w, level)).map((x) => x.id)).toEqual(['wet-card', 'big', 'maybe-mattress', 'rain-on-mixed'])
+})
+
+test('worklist: waste that holds water goes above dry recyclables when rain is likely or possible, not when it is dry', () => {
+  const t = [
+    { id: 'card', keep_dry: true, holds_water: false, priority: 40 },
+    { id: 'cups', keep_dry: false, holds_water: true, priority: 1 },
+    { id: 'tyre', keep_dry: false, holds_water: true, priority: 2 },
+  ]
+  const order = (card: Level, cups: Level, tyre: Level) => {
+    const w = (level: Level) => ({ level, at: 1, time: '', chance: 50 })
+    return [...t].sort(worklist({ card: w(card), cups: w(cups), tyre: w(tyre) }, () => 0)).map((x) => x.id)
+  }
+  expect(order('likely', 'possible', 'likely')).toEqual(['tyre', 'cups', 'card'])
+  expect(order('dry', 'dry', 'dry')).toEqual(['card', 'tyre', 'cups'])
+  expect([...t].sort(worklist({}, () => 0))[0].id).toBe('card') // no forecast: priority only
 })

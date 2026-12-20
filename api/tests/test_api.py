@@ -4,8 +4,11 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import pytest
 from fastapi.testclient import TestClient
@@ -309,3 +312,78 @@ def test_every_upload_route_has_a_size_limit(client):
     for path in ("/api/tickets/x/close", "/api/events/x/approve", "/api/login"):
         r = client.post(path, content=b"0" * (main.MAX_STILL + main.SMALL_BODY + 1), headers={"Content-Type": "application/json"})
         assert r.status_code == 413
+
+
+def test_waste_that_holds_water_is_flagged(client):
+    for waste, wet in (("tyre", True), ("container", True), ("cups", True), ("furniture", True), ("cardboard", False)):
+        eid = post(client, meta()).json()["id"]
+        t = client.post(f"/api/events/{eid}/approve", json={"reviewer": "a", "waste_type": waste}).json()
+        assert (t["waste_type"], t["holds_water"], t["open311"]) == (waste, wet, None)  # Open311 is not configured
+
+
+@pytest.fixture
+def city(monkeypatch):
+    """A mock Open311 server: keeps the forms it gets and answers with .status and .answer."""
+    class Mock(BaseHTTPRequestHandler):
+        def do_POST(self):
+            srv.got.append((self.path, self.headers["Content-Type"], dict(parse_qsl(self.rfile.read(int(self.headers["Content-Length"])).decode()))))
+            self.send_response(srv.status)
+            self.end_headers()
+            self.wfile.write(json.dumps(srv.answer).encode())
+
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), Mock)
+    srv.got, srv.status, srv.answer = [], 200, [{"service_request_id": "SR-7"}]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setenv("OPEN311_URL", f"http://127.0.0.1:{srv.server_port}/v2")
+    monkeypatch.setenv("OPEN311_API_KEY", "k")
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_open311_sends_the_ticket_and_keeps_the_id(client, city, monkeypatch):
+    monkeypatch.setenv("FLYTRAP_PUBLIC_URL", "https://flytrap.example")
+    eid = post(client, meta()).json()["id"]
+    still = client.get(f"/api/events/{eid}").json()["still_url"].rsplit("/", 1)[1]
+    assert client.get(f"/open311/v2/media/{still}").status_code == 404  # not approved yet
+    t = client.post(f"/api/events/{eid}/approve", json={"reviewer": "Asha", "note": "private", "waste_type": "tyre"}).json()
+    (path, kind, form), = city.got
+    assert (path, kind) == ("/v2/requests.json", "application/x-www-form-urlencoded")
+    assert (form["api_key"], form["service_code"], float(form["lat"]), float(form["long"])) == ("k", "illegal_dumping", t["lat"], t["lon"])
+    assert form["media_url"] == f"https://flytrap.example/open311/v2/media/{still}"  # the blurred still, never the clip
+    assert "tyre" in form["description"] and "Asha" not in form["description"] and "private" not in form["description"]
+    assert client.get(f"/open311/v2/media/{still}").content[:3] == b"\xff\xd8\xff"
+    saved, = client.get("/api/tickets").json()
+    assert (saved["open311"], saved["open311_id"]) == ("sent", "SR-7")
+
+    city.answer = [{"token": "tok-9"}]
+    eid = post(client, meta()).json()["id"]
+    assert client.post(f"/api/events/{eid}/approve", json={"reviewer": "a"}).json()["open311_id"] == "tok-9"
+
+
+def test_open311_failure_never_blocks_the_ticket(client, city, monkeypatch):
+    def approve():
+        eid = post(client, meta()).json()["id"]
+        r = client.post(f"/api/events/{eid}/approve", json={"reviewer": "a"})
+        return r.status_code, r.json()["status"], r.json()["open311"], r.json()["open311_id"]
+    city.status = 500
+    assert approve() == (200, "open", "not sent", None)
+    city.status, city.answer = 200, {"unexpected": 1}
+    assert approve() == (200, "open", "not sent", None)
+    monkeypatch.setenv("OPEN311_URL", "http://127.0.0.1:1")  # nothing listens there
+    assert approve() == (200, "open", "not sent", None)
+    assert len(client.get("/api/tickets").json()) == 3
+
+
+def test_open311_feed_is_read_only_and_needs_the_code(client, monkeypatch):
+    eid = post(client, meta()).json()["id"]
+    t = client.post(f"/api/events/{eid}/approve", json={"reviewer": "a", "waste_type": "cups"}).json()
+    r, = client.get("/open311/v2/requests.json?status=open").json()
+    assert (r["service_request_id"], r["status"], r["service_code"], r["lat"], r["long"], r["media_url"]) == (
+        t["id"], "open", "illegal_dumping", t["lat"], t["lon"], None)
+    assert client.get("/open311/v2/requests.json?status=closed").json() == []
+    assert client.post("/open311/v2/requests.json").status_code == 405
+    monkeypatch.setenv("FLYTRAP_REVIEWER_TOKEN", "s")
+    assert client.get("/open311/v2/requests.json").status_code == 401

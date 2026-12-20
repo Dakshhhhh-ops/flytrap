@@ -64,14 +64,17 @@ export function weatherAt(lat: number, lon: number): Promise<Weather | null> {
   return w
 }
 
-/** Worklist order for keep-dry waste: rain likely goes to the top, soonest first; rain possible moves up one
- *  priority level; everything else keeps its order by priority. `level` maps a priority to 0 (high) .. 2 (low). */
+/** Worklist order. Waste that holds water (mosquito risk) goes to the top when rain is likely or possible. Then
+ *  keep-dry waste with rain likely, soonest first; rain possible moves keep-dry waste up one priority level.
+ *  Everything else keeps its order by priority. `level` maps a priority to 0 (high) .. 2 (low). */
 export const worklist = (weather: Record<string, Weather | undefined>, level: (p: number) => number) =>
-  (a: { id: string; keep_dry: boolean; priority: number }, b: typeof a) => {
+  (a: { id: string; keep_dry: boolean; holds_water: boolean; priority: number }, b: typeof a) => {
     const key = (t: typeof a) => {
-      const w = t.keep_dry ? weather[t.id] : undefined
-      if (w?.level === 'likely') return [0, w.at]
-      return [1, Math.max(0, level(t.priority) - (w?.level === 'possible' ? 1 : 0))]
+      const rain = weather[t.id]
+      if (t.holds_water && rain && rain.level !== 'dry') return [rain.level === 'likely' ? 0 : 1, rain.at]
+      const w = t.keep_dry ? rain : undefined
+      if (w?.level === 'likely') return [2, w.at]
+      return [3, Math.max(0, level(t.priority) - (w?.level === 'possible' ? 1 : 0))]
     }
     const [x, y] = [key(a), key(b)]
     return x[0] - y[0] || x[1] - y[1] || b.priority - a.priority
