@@ -152,10 +152,22 @@ function StatsBar({ stats }: { stats: Stats | null }) {
 
 function ReviewerForm({ onSave }: { onSave: (name: string) => void }) {
   const [name, setName] = useState('')
+  const [code, setCode] = useState('')
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!name.trim()) return
+    if (code) sessionStorage.setItem('flytrap.code', code)
+    else sessionStorage.removeItem('flytrap.code')
+    onSave(name.trim())
+  }
   return (
-    <form className="reviewer" onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSave(name.trim()) }}>
+    <form className="reviewer" onSubmit={submit}>
       <label htmlFor="rv">Your name (recorded with every decision)</label>
       <input id="rv" value={name} onChange={(e) => setName(e.target.value)} autoFocus required />
+      {!DEMO && <>
+        <label htmlFor="rc">Access code (only if your team set one)</label>
+        <input id="rc" type="password" autoComplete="current-password" value={code} onChange={(e) => setCode(e.target.value)} />
+      </>}
       <button className="primary" type="submit">Start reviewing</button>
     </form>
   )

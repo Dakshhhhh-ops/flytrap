@@ -75,10 +75,13 @@ export const DEMO = import.meta.env.MODE === 'demo'
 
 async function req<T>(path: string, body?: unknown): Promise<T> {
   if (DEMO) return (await import('./demo')).answer(path, body) as T
+  const code = sessionStorage.getItem('flytrap.code') // kept for this tab only
+  const auth: Record<string, string> = code ? { Authorization: `Bearer ${code}` } : {}
   const res = await fetch(path, body === undefined ? undefined : {
     method: 'POST',
-    ...(body instanceof FormData ? { body } : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    ...(body instanceof FormData ? { headers: auth, body } : { headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   })
+  if (res.status === 401) throw new Error('wrong or missing access code. Press "change" next to your name to enter it')
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
   return res.json()
 }

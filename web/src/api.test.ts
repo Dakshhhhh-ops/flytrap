@@ -1,7 +1,21 @@
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { ago, api, byPriority, duration, priorityLevel, type Ticket } from './api'
 
+const session = new Map<string, string>()
+beforeEach(() => {
+  session.clear()
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => session.get(k) ?? null })
+})
 afterEach(() => vi.unstubAllGlobals())
+
+test('the access code goes with every decision, and a wrong one is explained', async () => {
+  session.set('flytrap.code', 's3cret')
+  const fetch = vi.fn().mockResolvedValue({ ok: false, status: 401, statusText: 'Unauthorized' })
+  vi.stubGlobal('fetch', fetch)
+  await expect(api.reject('e1', 'ana', 'other')).rejects.toThrow('access code')
+  await expect(api.closeTicket('t1', 'ana', new Blob(), 2, 1)).rejects.toThrow('access code')
+  expect(fetch.mock.calls.map(([, init]) => init.headers.Authorization)).toEqual(['Bearer s3cret', 'Bearer s3cret'])
+})
 
 test('reject posts reviewer and reason as JSON', async () => {
   const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) })

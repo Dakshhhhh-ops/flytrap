@@ -181,7 +181,7 @@ More detail, speed and failure cases are in the [model card](docs/model-card.md)
 - **Quiet streets.** Few people in view raises the score, so a quiet street may get more false alarms than the table suggests.
 - **Blurring is not complete.** A person or vehicle that stands still and is never recognised stays visible. Reviewers should reject any clip that shows someone identifiable. The after photo is not blurred.
 - **Size is a rough guess** that the reviewer corrects. Weights are typed in by the crew.
-- **No login yet.** The API can require a shared token (`FLYTRAP_REVIEWER_TOKEN`), but the reviewer name is typed in, so the audit log records who claimed to act. Put it behind your own sign-in before real use.
+- **No login yet.** With `FLYTRAP_REVIEWER_TOKEN` set, no decision is accepted without that access code, but the reviewer name is typed in, so the audit log records who claimed to act. Put it behind your own sign-in before real use.
 - **Live streams** were tested with a simulated RTSP stream, not a real camera. On an RTX 4050 laptop the first 40 s window took 36 s on average, and later ones, which reuse earlier scores, 18 s (25 s at most), so plan one machine per camera. If it falls behind, it skips parts of the stream and prints a warning.
 - **One site.** SQLite and local files suit a pilot. A whole city needs a shared database and object storage.
 - A second dump within 60 s on the same camera counts as the same event.
