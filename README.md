@@ -71,15 +71,17 @@ docs/    contract, architecture, privacy, data statement, model card, Oakland da
 
 ## Quickstart
 
-Requirements: Python 3.11, Node.js 20 or newer, and `ffmpeg` on your PATH (the worker and seed script use it to write H.264). A CUDA GPU is optional; everything runs on CPU, slower.
+Requirements: Python 3.11, Node.js 20 or newer, and `ffmpeg` on your PATH (the worker and seed script use it to write H.264). The trained detector needs an NVIDIA GPU (6 GB is enough). On our laptop's CPU it took about 50 seconds for each second of video, which is too slow to use. Everything else runs without a GPU: the API, the console, photo reports, the tests and the `framediff` detector.
 
 ```bash
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+# with an NVIDIA GPU, run this first (on Windows, plain pip installs the CPU build):
+pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
 pip install -r requirements.txt
 ```
 
-For CUDA, install the matching `torch` build from pytorch.org before the line above. The YOLO weights (`yolo11n.pt`) and V-JEPA 2 (about 1.5 GB) are downloaded on first use.
+The YOLO weights (`yolo11n.pt`) and V-JEPA 2 (about 1.5 GB) are downloaded on first use.
 
 Run everything from the repository root.
 
@@ -107,6 +109,8 @@ python -m worker.run --camera cam-01 --source rtsp://host/stream
 # no trained model needed: background-subtraction baseline
 python -m worker.run --camera cam-01 --source path/to/video.mp4 --predictor framediff
 ```
+
+Try it on real footage. The drawn clips in `demo/` are there to show the console; the one we ran (`synthetic1`) did not set off the trained detector.
 
 A file does not say when it was filmed, so the worker treats it as a recording that ended when the worker started. The "dump → ticket" time is therefore real for RTSP and an assumption for files.
 

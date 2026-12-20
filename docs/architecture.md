@@ -82,4 +82,4 @@ In file mode the source video is the operator's own file; FlyTrap reads it and d
 
 ## Deployment shape
 
-One process per camera runs the worker. One API process serves the database, media and built web console on a single port. For a pilot this fits on one machine with a small GPU; CPU works at lower frame rates. Running the worker on a box next to the camera would keep raw footage on site, since only blurred media and metadata cross the network.
+One process per camera runs the worker. One API process serves the database, media and built web console on a single port. For a pilot this fits on one machine with a small GPU; the trained detector is too slow on a CPU (about 50 s per second of video on our laptop). Running the worker on a box next to the camera would keep raw footage on site, since only blurred media and metadata cross the network.
