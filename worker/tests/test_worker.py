@@ -13,6 +13,9 @@ import pytest
 
 from worker import run
 
+# the SystemExit with which the stream below ends a reader thread
+pytestmark = pytest.mark.filterwarnings(r"ignore:Exception in thread .*_run:pytest.PytestUnhandledThreadExceptionWarning")
+
 FPS, W, H, DUR, ONSET = 10, 160, 120, 30, 15.0
 PERSON = (40, 30, 80, 90)  # x1, y1, x2, y2 of the synthetic "person"
 
@@ -226,6 +229,8 @@ class Stream:
     limit = float("inf")
 
     def __init__(self, _):
+        if Stream.over:
+            raise SystemExit
         self.i = Stream.i = 0
 
     def get(self, _):
@@ -236,8 +241,10 @@ class Stream:
 
     def read(self):
         time.sleep(0.005)
-        while self.i >= Stream.limit:
+        while self.i >= Stream.limit and not Stream.over:
             time.sleep(0.005)
+        if Stream.over:
+            raise SystemExit  # ends the reader thread
         self.i = Stream.i = self.i + 1
         return True, np.full((32, 32, 3), divmod(self.i, 256) + (0,), np.uint8)
 
@@ -246,6 +253,7 @@ class Stream:
 def live(tmp_path, monkeypatch):
     """Stream instead of a camera, with frames kept exactly so that their numbers can be read back."""
     monkeypatch.setattr(Stream, "limit", float("inf"))
+    monkeypatch.setattr(Stream, "over", False, raising=False)
     for k, v in {"RAW_TMP": tmp_path / "raw", "OUTBOX": tmp_path / "outbox", "true_fps": lambda cap: cap.get(0), "pack": lambda f: f,
                  "unpack": lambda f: f, "moves": lambda a, b: True, "RTSP_STEP_SEC": 1.0, "RTSP_BUFFER_SEC": 2.0,
                  "heartbeat": lambda args: None}.items():
@@ -253,7 +261,12 @@ def live(tmp_path, monkeypatch):
     written = []
     monkeypatch.setattr(run, "cv2", SimpleNamespace(**{**vars(cv2), "VideoCapture": Stream, "VideoWriter":
                         lambda *a: SimpleNamespace(write=lambda f: written.append(number(f)), release=lambda: None)}))
-    return SimpleNamespace(written=written, args=SimpleNamespace(source="rtsp://x", camera="cam-01", api="", min_confidence=0.0))
+    yield SimpleNamespace(written=written, args=SimpleNamespace(source="rtsp://x", camera="cam-01", api="", min_confidence=0.0))
+    Stream.over = True  # a reader left running would open a real stream next, and can crash Python as it exits
+    readers = [t for t in threading.enumerate() if "(_run)" in t.name]
+    for t in readers:
+        t.join(10)
+    assert not any(t.is_alive() for t in readers)
 
 
 def number(f):
