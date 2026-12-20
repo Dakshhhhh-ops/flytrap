@@ -4,7 +4,7 @@
 
 Indian cities already have the cameras and are scored on keeping cleaned spots clean; current systems stop at a warning or a fine. FlyTrap turns the alarm into a verified cleanup.
 
-[**Try the live demo**](https://dakshhhhh-ops.github.io/flytrap/) (drawn clips and example photos, nothing to install) · [Model card](docs/model-card.md) · [Privacy](docs/privacy.md)
+[**Try the live demo**](https://dakshhhhh-ops.github.io/flytrap/) (drawn clips and example photos, nothing to install) · [**Watch the video**](https://youtu.be/jjt44OXDxso) (2:53) · [Model card](docs/model-card.md) · [Privacy](docs/privacy.md)
 
 ![Cleanup tickets: mattresses come first with a note to collect them before rain, and repeat dumping spots are marked](docs/img/tickets.png)
 
