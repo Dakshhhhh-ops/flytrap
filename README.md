@@ -30,6 +30,8 @@ Success is not the number of alarms. The console measures:
 
 A city would compare these with its own numbers for the same corners before FlyTrap. We have not run that comparison. Why speed matters, checked on 71,071 public dumping reports: one in five names a mattress, and one left for two weeks had a 61% chance of a rainy day, against 21% if collected within a day ([method and limits](docs/oakland-311.md)).
 
+**It is not only Oakland.** In a year of public reports, 22% of cleaned addresses in New York and 42% in San Francisco were reported again within 90 days. New York closed 31% of its 38,686 dumping complaints because nothing was found at the location ([method, limits, and one result that went against us](docs/cities-311.md)).
+
 ## How it works
 
 1. **Detect.** The worker reads a video file or an RTSP stream and answers two questions: was something dumped, and at what second.
@@ -67,7 +69,7 @@ worker/  video -> alarm -> blurred clip and still -> POST /api/events
 api/     FastAPI + SQLite: events, review, tickets, hotspots, audit log; serves the web build and clips
 web/     React + Vite + TypeScript + MapLibre review console
 demo/    drawn demo events for the live page and `api.seed`, and example photos for the live page ([credits](demo/PHOTOS.md))
-docs/    contract, architecture, privacy, data statement, model card, Oakland data
+docs/    contract, architecture, privacy, data statement, model card, 311 data from three cities
 ```
 
 ## Quickstart

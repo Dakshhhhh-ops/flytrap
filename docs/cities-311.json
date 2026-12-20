@@ -1,0 +1,45 @@
+{
+ "from": "2025-12-01",
+ "to_before": "2026-12-01",
+ "downloaded": "2026-12-21T00:51:26",
+ "new_york": {
+  "source": "https://data.cityofnewyork.us/resource/erm2-nwe9.csv",
+  "found_no_condition": {
+   "reports": 12129,
+   "of": 38686,
+   "share": 0.314
+  },
+  "repeat": {
+   "cleanups": 9767,
+   "reported_again": 2165,
+   "share": 0.222,
+   "addresses": 8073,
+   "share_after_first_cleanup_at_each_address": 0.152
+  }
+ },
+ "san_francisco": {
+  "source": "https://data.sf.gov/resource/vw6y-z8j6.csv",
+  "unable_to_locate": {
+   "reports": 8358,
+   "of": 118497,
+   "share": 0.071
+  },
+  "unable_to_locate_with_photo": {
+   "reports": 5907,
+   "of": 88534,
+   "share": 0.067
+  },
+  "unable_to_locate_without_photo": {
+   "reports": 648,
+   "of": 8290,
+   "share": 0.078
+  },
+  "repeat": {
+   "cleanups": 61283,
+   "reported_again": 25910,
+   "share": 0.423,
+   "addresses": 33838,
+   "share_after_first_cleanup_at_each_address": 0.257
+  }
+ }
+}
