@@ -80,7 +80,7 @@ Indian cities already have the cameras and are scored on keeping cleaned spots c
 
 Full details, sources and caveats: [docs/impact.md](docs/impact.md).
 
-- **A few cameras go a long way, measured in 13 cities:** cameras on the top 1% of spots, ranked by past reports, would have seen 1.5% to 10.5% of the next 90 days' reports, 4 to 17 times more than the same number of random spots. That is a small slice, so FlyTrap adds to public reporting rather than replacing it.
+- **Where cameras pay off, measured in 13 cities:** cameras on the top 1% of spots, ranked by past reports, would have seen 1.5% to 10.5% of the next 90 days' reports, 4 to 17 times more than the same number of random spots. That is a small slice, so FlyTrap adds to public reporting rather than replacing it.
 - **India, at ward level:** in Bengaluru, the 10% of wards with the most dumping complaints received 52% of the next 90 days' complaints (192,517 BBMP complaints, 2020 to 2026). Wards are coarse, so this is labelled ward level.
 - **What is lost:** Oakland spent nearly $12 million on cleanup in 2024-25 (Oakland City Auditor, 23 April 2026). Paris collects 110,000 to 120,000 tonnes of bulky items a year, about 320 tonnes a day from its pavements (Ville de Paris). Cardboard scrap is listed at an India average of ₹7.65/kg (scraprates.in, 20 Dec 2026), and wet paper and cardboard "go straight to the landfill" (Recycling Product News, March 2026).
 - **Who gains:** crews get exact jobs instead of vague complaints, waste pickers and scrap dealers get cardboard and paper before the rain ruins them, and residents get their corner back sooner.
