@@ -4,6 +4,10 @@ import { answer } from './demo'
 
 test('the demo follows one event from the queue to a closed ticket', () => {
   const [ev] = answer('/api/events?status=pending') as Event[]
+  const tickets = (answer('/api/tickets') as Ticket[]).length
+  answer(`/api/events/${ev.id}/approve`, { reviewer: 'a', size: 'small', waste_type: 'mixed' })
+  answer(`/api/events/${ev.id}/undo`, { reviewer: 'a' })
+  expect((answer('/api/tickets') as Ticket[]).length).toBe(tickets)
   const t = answer(`/api/events/${ev.id}/approve`, { reviewer: 'a', size: 'large', waste_type: 'cardboard' }) as Ticket
   expect([t.status, t.destination, t.keep_dry, t.size_estimate]).toEqual(['open', 'recycle', true, 'large'])
   expect((answer('/api/events?status=pending') as Event[]).some((e) => e.id === ev.id)).toBe(false)

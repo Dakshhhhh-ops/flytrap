@@ -16,8 +16,8 @@ export interface Event {
   source: 'file' | 'rtsp' | 'manual'
   size_estimate: Size
   status: 'pending' | 'approved' | 'rejected'
-  clip_url: string
-  still_url: string
+  clip_url: string | null // null once old media is deleted
+  still_url: string | null
   created_at: string
   reviewed_at: string | null
 }
@@ -68,6 +68,7 @@ export interface Stats {
   median_hours_dump_to_clean: number | null
   cleanups: number
   still_clean: number
+  silent_cameras: { camera_id: string; name: string; last_seen_ts: string }[]
 }
 
 /** The public demo (`npm run build:demo`): no server, see demo.ts. */
@@ -75,8 +76,7 @@ export const DEMO = import.meta.env.MODE === 'demo'
 
 export class Locked extends Error {}
 
-async function req<T>(path: string, body?: unknown): Promise<T> {
-  if (DEMO) return (await import('./demo')).answer(path, body) as T
+async function send(path: string, body?: unknown): Promise<Response> {
   const code = sessionStorage.getItem('flytrap.code') // kept for this tab only
   const auth: Record<string, string> = code ? { Authorization: `Bearer ${code}` } : {}
   const res = await fetch(path, body === undefined ? { headers: auth } : {
@@ -85,7 +85,12 @@ async function req<T>(path: string, body?: unknown): Promise<T> {
   })
   if (res.status === 401) throw new Locked('wrong or missing access code')
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
-  return res.json()
+  return res
+}
+
+async function req<T>(path: string, body?: unknown): Promise<T> {
+  if (DEMO) return (await import('./demo')).answer(path, body) as T
+  return (await send(path, body)).json()
 }
 
 export const api = {
@@ -95,6 +100,8 @@ export const api = {
     req<Ticket>(`/api/events/${encodeURIComponent(id)}/approve`, { reviewer, size, waste_type }),
   reject: (id: string, reviewer: string, reason: RejectReason, note = '') =>
     req<unknown>(`/api/events/${encodeURIComponent(id)}/reject`, { reviewer, reason, note }),
+  undo: (id: string, reviewer: string) => req<Event>(`/api/events/${encodeURIComponent(id)}/undo`, { reviewer }),
+  ticketsCsv: () => send('/api/tickets.csv').then((r) => r.blob()),
   tickets: (status?: Ticket['status']) => req<Ticket[]>(`/api/tickets${status ? `?status=${status}` : ''}`),
   closeTicket: (id: string, reviewer: string, after: Blob, weightKg: number, recoveredKg: number) => {
     const f = new FormData()

@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import subprocess
 import sys
@@ -233,3 +235,77 @@ def test_old_database_is_upgraded(client):
     con.execute("CREATE TABLE tickets (id TEXT PRIMARY KEY, event_id TEXT, status TEXT, created_at TEXT, closed_at TEXT)")
     con.commit(), con.close()
     assert client.get("/api/stats").json()["kg_removed"] == 0
+
+
+def test_a_decision_made_by_mistake_can_be_undone(client):
+    eid = post(client, meta()).json()["id"]
+    who = {"reviewer": "ana"}
+    assert client.post(f"/api/events/{eid}/undo", json=who).status_code == 409  # nothing decided yet
+    client.post(f"/api/events/{eid}/approve", json=who)
+    assert client.post(f"/api/events/{eid}/undo", json=who).json()["status"] == "pending"
+    assert client.get("/api/tickets").json() == []
+    client.post(f"/api/events/{eid}/reject", json={**who, "reason": "not_dumping"})
+    client.post(f"/api/events/{eid}/undo", json=who)
+    assert (main.DB.parent / "hard_negatives.jsonl").read_text() == ""  # it must not train the detector
+    t = client.post(f"/api/events/{eid}/approve", json=who).json()
+    close(client, t["id"])
+    assert client.post(f"/api/events/{eid}/undo", json=who).status_code == 409  # the pile is gone, the record stays
+    assert [tuple(a) for a in main.query("SELECT what, reason FROM audit_log ORDER BY id")] == [
+        ("approved", None), ("undone", "was approved"), ("rejected", "not_dumping"), ("undone", "was rejected"),
+        ("approved", None), ("ticket_closed", t["id"])]
+
+
+def test_old_media_is_deleted_and_the_record_stays(client, monkeypatch):
+    ids = [post(client, meta()).json()["id"] for _ in range(4)]
+    client.post(f"/api/events/{ids[0]}/reject", json={"reviewer": "a", "reason": "other"})
+    tickets = [client.post(f"/api/events/{i}/approve", json={"reviewer": "a"}).json() for i in ids[1:3]]
+    close(client, tickets[0]["id"])
+    assert main.purge() == 0  # all of it is recent
+    old = main.iso(datetime.now(timezone.utc) - timedelta(days=main.KEEP_DAYS + 1))
+    con = main.db()
+    with con:
+        con.execute("UPDATE events SET reviewed_at = ? WHERE reviewed_at IS NOT NULL", (old,))
+        con.execute("UPDATE tickets SET closed_at = ? WHERE closed_at IS NOT NULL", (old,))
+    con.close()
+    real = main.Path.unlink
+    monkeypatch.setattr(main.Path, "unlink", lambda *a, **k: (_ for _ in ()).throw(PermissionError("in use")))
+    assert main.purge() == 0  # Windows: somebody is playing the clips
+    monkeypatch.setattr(main.Path, "unlink", real)
+    assert main.purge() == 3 and main.purge() == 0  # tried again: the rejected clip and still, and the clip of the finished cleanup
+    by_id = {e["id"]: e for e in client.get("/api/events").json()}
+    assert by_id[ids[0]]["clip_url"] is None and by_id[ids[0]]["still_url"] is None
+    assert by_id[ids[1]]["clip_url"] is None
+    for url in (by_id[ids[1]]["still_url"], by_id[ids[2]]["clip_url"], by_id[ids[3]]["clip_url"],
+                client.get("/api/tickets?status=closed").json()[0]["after_url"]):
+        assert client.get(url).status_code == 200
+    assert client.post(f"/api/events/{ids[0]}/undo", json={"reviewer": "a"}).status_code == 409
+
+
+def test_a_camera_that_stops_reporting_is_listed(client):
+    assert client.get("/api/stats").json()["silent_cameras"] == []  # cameras nobody watches yet are not a fault
+    for c in ("cam-01", "cam-02", "retired"):
+        assert client.post(f"/api/cameras/{c}/heartbeat").json() == {"ok": True}
+    con = main.db()
+    with con:
+        con.execute("UPDATE cameras SET seen_at = '2026-01-01T00:00:00Z' WHERE camera_id != 'cam-01'")
+    con.close()
+    assert [c["camera_id"] for c in client.get("/api/stats").json()["silent_cameras"]] == ["cam-02"]
+    client.post("/api/cameras/cam-02/heartbeat")
+    assert client.get("/api/stats").json()["silent_cameras"] == []
+
+
+def test_tickets_export(client, monkeypatch):
+    eid = post(client, meta()).json()["id"]
+    t = client.post(f"/api/events/{eid}/approve", json={"reviewer": "=1+1", "waste_type": "mattress"}).json()
+    close(client, t["id"], who="cy")
+    row, = csv.DictReader(io.StringIO(client.get("/api/tickets.csv").content.decode("utf-8-sig")))
+    assert (row["approved_by"], row["closed_by"], row["weight_kg"], row["waste_type"]) == ("'=1+1", "cy", "40.0", "mattress")
+    monkeypatch.setenv("FLYTRAP_REVIEWER_TOKEN", "r1")
+    assert client.get("/api/tickets.csv").status_code == 401
+    assert client.post(f"/api/events/{eid}/undo", json={"reviewer": "a"}).status_code == 401
+
+
+def test_every_upload_route_has_a_size_limit(client):
+    for path in ("/api/tickets/x/close", "/api/events/x/approve", "/api/login"):
+        r = client.post(path, content=b"0" * (main.MAX_STILL + main.SMALL_BODY + 1), headers={"Content-Type": "application/json"})
+        assert r.status_code == 413

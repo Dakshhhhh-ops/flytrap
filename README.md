@@ -55,7 +55,8 @@ The detection method is not ours. It follows the action branch of [watch-the-act
 **Trust and safety**
 
 - Nobody is identified: no faces, no number plates, nothing sent to enforcement. Blurring has gaps, listed in [docs/privacy.md](docs/privacy.md).
-- Nothing becomes a ticket until a person approves it, and every decision goes into an audit log.
+- Nothing becomes a ticket until a person approves it. A wrong click can be undone, and every decision and undo goes into an audit log.
+- Clips are deleted after 30 days (`FLYTRAP_KEEP_DAYS`): rejected ones counted from the decision, approved ones from the cleanup.
 - If the network drops, the blurred event is kept and sent later. Sending it twice still makes one event.
 
 ## Repository layout
@@ -106,6 +107,12 @@ python -m worker.run --camera cam-01 --source path/to/video.mp4
 # RTSP input
 python -m worker.run --camera cam-01 --source rtsp://host/stream
 
+# address with a password: keep it in an environment variable
+python -m worker.run --camera cam-01 --source env:CAM1_URL
+
+# several quiet streams on one GPU: repeat the pair
+python -m worker.run --camera cam-01 --source env:CAM1_URL --camera cam-02 --source env:CAM2_URL
+
 # no trained model needed: background-subtraction baseline
 python -m worker.run --camera cam-01 --source path/to/video.mp4 --predictor framediff
 ```
@@ -120,7 +127,9 @@ Waste that no camera saw can be reported from a photo, which is blurred the same
 python -m worker.report --photo pile.jpg --camera cam-01 --since 2026-12-15T09:00 --size medium
 ```
 
-If the API is unreachable after three tries, the event is saved under `worker/outbox/` (already blurred). Resend with `python -m worker.run --flush-outbox`.
+If the API is unreachable after three tries, the event is saved under `worker/outbox/` (already blurred). A live worker resends it by itself once the API answers again; after a file run, use `python -m worker.run --flush-outbox`. Anything the API refuses as invalid is moved to `worker/outbox/refused/`.
+
+A live worker reconnects when the stream drops. It also reports to the API after every window, and the console names any camera that has been quiet for 5 minutes.
 
 ### Training and benchmark
 
@@ -186,7 +195,7 @@ More detail, speed and failure cases are in the [model card](docs/model-card.md)
 - **Blurring is not complete.** A person or vehicle that stands still and is never recognised stays visible. Reviewers should reject any clip that shows someone identifiable. The after photo is not blurred.
 - **Size is a rough guess** that the reviewer corrects. Weights are typed in by the crew.
 - **One shared access code, no personal logins.** With `FLYTRAP_REVIEWER_TOKEN` set, nobody can see clips or tickets, or decide anything, without the code. But the reviewer name is typed in, so the audit log records who claimed to act. Put it behind your own sign-in before real use.
-- **Live streams** were tested with a simulated RTSP stream, not a real camera. On an RTX 4050 laptop the first 40 s window took 36 s on average, and later ones, which reuse earlier scores, 18 s (25 s at most), so plan one machine per camera. If it falls behind, it skips parts of the stream and prints a warning.
+- **Live streams** were tested with a simulated RTSP stream, not a real camera. On an RTX 4050 laptop the first 40 s window took 36 s on average, and later ones, which reuse earlier scores, 18 s (25 s at most), so plan one machine per busy camera. If it falls behind, it skips parts of the stream and prints a warning. Windows in which nothing moves are skipped, which lets quiet cameras share a GPU. That check let through all 249 labelled dumps in the dataset, but we have not measured how much time it saves on a real street, and sharing a GPU has not been tried with several streams. These timings are from 20 December, before the stream reader was rewritten; the new reader is covered by automated tests and has not yet run on a full stream.
 - **One site.** SQLite and local files suit a pilot. A whole city needs a shared database and object storage.
 - A second dump within 60 s on the same camera counts as the same event.
 

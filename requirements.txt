@@ -1,17 +1,17 @@
 # api
-fastapi
-uvicorn[standard]
-python-multipart
+fastapi==0.165.2
+uvicorn[standard]==0.56.0
+python-multipart==0.0.34
 # worker + ml
-opencv-python
-numpy
-ultralytics
-torch
-torchvision
-scikit-learn
-scipy
-transformers
-psutil
+opencv-python==5.1.0.95
+numpy==2.4.6
+ultralytics==8.4.230
+torch==2.6.0
+torchvision==0.21.0
+scikit-learn==1.9.1
+scipy==1.17.1
+transformers==5.27.1
+psutil==7.2.2
 # tests
-pytest
-httpx
+pytest==9.2.0
+httpx==0.29.0

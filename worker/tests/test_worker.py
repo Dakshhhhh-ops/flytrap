@@ -1,5 +1,7 @@
 import json
+import os
 import subprocess
+import threading
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -107,9 +109,67 @@ def test_failed_post_goes_to_outbox_and_flushes(tmp_path, monkeypatch):
     assert [d.name for d in (tmp_path / "outbox").iterdir()] == [saved.name]  # still there after a failed resend
     assert len(calls) == 6 and all(saved.name.encode() in c for c in calls)  # every try names the same event
 
+    bad = tmp_path / "outbox" / "0"
+    bad.mkdir()
+    (bad / "meta.json").write_text("")  # damaged: the others are sent all the same
     ok = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"id": "e2"})))
     run.flush_outbox("http://api.test", ok)
-    assert list((tmp_path / "outbox").iterdir()) == []
+    assert list((tmp_path / "outbox").iterdir()) == [bad]
+
+    refuse = httpx.Client(transport=httpx.MockTransport(lambda r: calls.append(0) or httpx.Response(422)))
+    calls.clear()
+    run.post_event("http://api.test", {"camera_id": "cam-01"}, b"mp4", b"jpg", refuse)
+    run.flush_outbox("http://api.test", refuse)
+    assert len(calls) == 1 and len(list((tmp_path / "outbox" / "refused").iterdir())) == 1  # kept, not sent for ever
+
+
+def test_heartbeat_sends_what_waits_in_the_outbox(tmp_path, monkeypatch):
+    monkeypatch.setattr(run, "OUTBOX", tmp_path / "outbox")
+    monkeypatch.setattr(run.time, "sleep", lambda s: None)
+    up, seen = [], []
+
+    def api(req):
+        seen.append(req.url.raw_path.decode())
+        return httpx.Response(200, json={"id": "e"}) if up else httpx.Response(503)
+    client, args = httpx.Client(transport=httpx.MockTransport(api)), SimpleNamespace(api="http://api.test/", camera="cam 1/a")
+    run.post_event(args.api, {"camera_id": "cam-01"}, b"mp4", b"jpg", client)
+    seen.clear()
+    run.heartbeat(args, client)  # still down: nothing is sent, nothing is raised
+    assert seen == ["/api/cameras/cam%201%2Fa/heartbeat"] and any((tmp_path / "outbox").iterdir())
+    up.append(1)
+    run.heartbeat(args, client)
+    with run._flushing:  # wait for the sender
+        assert seen[-1] == "/api/events" and not any((tmp_path / "outbox").iterdir())
+
+
+def test_true_fps_does_not_trust_the_camera(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(run.time, "monotonic", lambda: clock[0])
+
+    class Cap:
+        def __init__(self, said, real, frames=10**6):
+            self.said, self.real, self.left = said, real, frames
+
+        def get(self, _):
+            return self.said
+
+        def grab(self):
+            self.left -= 1
+            clock[0] += 1 / self.real
+            return self.left >= 0
+    assert run.true_fps(Cap(25.0, 24.0)) == 25.0
+    assert run.true_fps(Cap(0.0, 12.0)) == pytest.approx(12, abs=0.5)
+    assert run.true_fps(Cap(90000.0, 15.0)) == pytest.approx(15, abs=0.5)
+    assert run.true_fps(Cap(25.0, 25.0, frames=60)) is None
+
+
+def test_moves_sees_a_small_far_person_but_not_noise():
+    rng = np.random.default_rng(0)
+    street = np.full((540, 960, 3), 110, np.uint8)
+    a, b = (run.tiny(np.clip(street + rng.normal(0, 6, street.shape), 0, 255).astype(np.uint8)) for _ in range(2))
+    assert not run.moves(a, b)
+    street[300:340, 500:515] = 40  # 15 x 40 px, about 1 in 900 of the picture
+    assert run.moves(a, run.tiny(street))
 
 
 def test_size_estimate():
@@ -171,6 +231,9 @@ class Stream:
     def get(self, _):
         return 10.0
 
+    def release(self):
+        pass
+
     def read(self):
         time.sleep(0.005)
         while self.i >= Stream.limit:
@@ -179,10 +242,27 @@ class Stream:
         return True, np.full((32, 32, 3), divmod(self.i, 256) + (0,), np.uint8)
 
 
-def test_rtsp_keeps_reading_while_the_detector_is_busy(tmp_path, monkeypatch):
+@pytest.fixture
+def live(tmp_path, monkeypatch):
+    """Stream instead of a camera, with frames kept exactly so that their numbers can be read back."""
+    monkeypatch.setattr(Stream, "limit", float("inf"))
+    for k, v in {"RAW_TMP": tmp_path / "raw", "OUTBOX": tmp_path / "outbox", "true_fps": lambda cap: cap.get(0), "pack": lambda f: f,
+                 "unpack": lambda f: f, "moves": lambda a, b: True, "RTSP_STEP_SEC": 1.0, "RTSP_BUFFER_SEC": 2.0,
+                 "heartbeat": lambda args: None}.items():
+        monkeypatch.setattr(run, k, v)
+    written = []
+    monkeypatch.setattr(run, "cv2", SimpleNamespace(**{**vars(cv2), "VideoCapture": Stream, "VideoWriter":
+                        lambda *a: SimpleNamespace(write=lambda f: written.append(number(f)), release=lambda: None)}))
+    return SimpleNamespace(written=written, args=SimpleNamespace(source="rtsp://x", camera="cam-01", api="", min_confidence=0.0))
+
+
+def number(f):
+    return int(f[0, 0, 0]) * 256 + int(f[0, 0, 1])
+
+
+def test_rtsp_keeps_reading_while_the_detector_is_busy(live):
     """A slow detector must get the newest frames next time, not fall further behind the stream."""
     read_at = []
-    monkeypatch.setattr(Stream, "limit", float("inf"))
 
     class Slow:
         def predict(self, path):
@@ -194,19 +274,13 @@ def test_rtsp_keeps_reading_while_the_detector_is_busy(tmp_path, monkeypatch):
                 time.sleep(0.01)
             return []
 
-    last = []
-    monkeypatch.setattr(run, "RAW_TMP", tmp_path / "raw")
-    monkeypatch.setattr(run, "RTSP_BUFFER_SEC", 2.0)
-    monkeypatch.setattr(run, "RTSP_STEP_SEC", 1.0)
-    monkeypatch.setattr(run, "cv2", SimpleNamespace(**{**vars(cv2), "VideoCapture": Stream, "VideoWriter":
-                        lambda *a: SimpleNamespace(write=lambda f: last.append(int(f[0, 0, 0]) * 256 + int(f[0, 0, 1])), release=lambda: None)}))
     with pytest.raises(KeyboardInterrupt):
-        run.process_rtsp(SimpleNamespace(source="rtsp://x", camera="cam-01", api="", min_confidence=0.0), Slow(), stub_detect)
-    assert max(b - a for a, b in zip(last, last[1:])) > 100  # 150 frames went by; the second window skipped ahead
-    assert list((tmp_path / "raw").iterdir()) == []
+        run.process_rtsp(live.args, Slow(), stub_detect)
+    assert max(b - a for a, b in zip(live.written, live.written[1:])) > 100  # 150 frames went by; the second window skipped ahead
+    assert list(run.RAW_TMP.iterdir()) == []
 
 
-def test_rtsp_alarm_late_in_the_window_is_sent_with_its_full_clip(tmp_path, monkeypatch):
+def test_rtsp_alarm_late_in_the_window_is_sent_with_its_full_clip(live, monkeypatch):
     """A dump 0.2 s before the end of the first window, then a detector too slow to see it again."""
     class Late:
         calls = 0
@@ -225,16 +299,12 @@ def test_rtsp_alarm_late_in_the_window_is_sent_with_its_full_clip(tmp_path, monk
         sent.append((frames, onset_idx))
         Stream.limit = float("inf")
 
-    monkeypatch.setattr(run, "RAW_TMP", tmp_path / "raw")
-    for k, v in {"RTSP_BUFFER_SEC": 4.0, "RTSP_STEP_SEC": 1.0, "PRE_SEC": 1.0, "POST_SEC": 1.0}.items():
+    for k, v in {"RTSP_BUFFER_SEC": 4.0, "PRE_SEC": 1.0, "POST_SEC": 1.0, "handle_alarm": got}.items():
         monkeypatch.setattr(run, k, v)
-    monkeypatch.setattr(run, "handle_alarm", got)
-    monkeypatch.setattr(run, "cv2", SimpleNamespace(**{**vars(cv2), "VideoCapture": Stream, "VideoWriter":
-                        lambda *a: SimpleNamespace(write=lambda f: None, release=lambda: None)}))
     with pytest.raises(KeyboardInterrupt):
-        run.process_rtsp(SimpleNamespace(source="rtsp://x", camera="cam-01", api="", min_confidence=0.0), Late(), stub_detect)
+        run.process_rtsp(live.args, Late(), stub_detect)
     (frames, onset_idx), = sent
-    ids = [int(f[0, 0, 0]) * 256 + int(f[0, 0, 1]) for f in frames]
+    ids = [number(f) for f in frames]
     assert onset_idx == 10 and len(ids) == 20 and ids == list(range(ids[0], ids[0] + 20))  # 1 s each side, no gap
 
 
@@ -251,3 +321,113 @@ def test_photo_report_is_blurred_and_marked_manual(tmp_path):
     assert b'"source": "manual"' in seen[0] and b"2026-12-15T00:00:00+00:00" in seen[0]
     jpg = seen[0][seen[0].index(b"\xff\xd8\xff"):]
     assert person_var(cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)) < 0.05 * person_var(photo)
+
+
+def test_rtsp_skips_still_windows_and_survives_a_detector_error(live, monkeypatch):
+    beats, calls = [], []
+    monkeypatch.setattr(run, "heartbeat", lambda args: beats.append(args.camera))
+    moving = []
+    monkeypatch.setattr(run, "moves", lambda a, b: bool(moving))
+
+    class Flaky:
+        def predict_window(self, path, shift):
+            calls.append(shift)
+            if len(calls) == 1:
+                raise RuntimeError("out of memory")
+            if len(calls) == 3:
+                raise KeyboardInterrupt
+            return []
+
+    def wake():
+        while len(beats) < 3:
+            time.sleep(0.01)
+        assert calls == []  # three windows without movement, none of them reached the detector
+        moving.append(1)
+    t = threading.Thread(target=wake)
+    t.start()
+    with pytest.raises(KeyboardInterrupt):
+        run.process_rtsp(live.args, Flaky(), stub_detect)
+    t.join()
+    assert calls[:2] == [None, None] and calls[2] >= 1  # nothing is reused from the window that failed
+    assert list(run.RAW_TMP.iterdir()) == []
+
+
+def test_rtsp_waits_for_a_camera_that_is_off(live, monkeypatch):
+    opened = []
+
+    class Later(Stream):
+        def __init__(self, url):
+            super().__init__(url)
+            opened.append(url)
+
+        def get(self, _):
+            return 10.0 if len(opened) > 2 else None  # true_fps: no frames yet
+    monkeypatch.setattr(run.cv2, "VideoCapture", Later)
+    real_sleep = time.sleep
+    monkeypatch.setattr(run.time, "sleep", lambda s: real_sleep(min(s, 0.01)))
+
+    class Stop:
+        def predict(self, path):
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        run.process_rtsp(live.args, Stop(), stub_detect)
+    assert len(opened) == 3
+
+
+def test_command_line(monkeypatch, capsys):
+    jobs = []
+    monkeypatch.setattr(run, "load_predictor", lambda *a: StubPredictor())
+    monkeypatch.setattr(run, "yolo_detector", lambda: stub_detect)
+    monkeypatch.setattr(run, "process_rtsp", lambda args, *a: jobs.append((args.camera, args.source)))
+    monkeypatch.setenv("CAM2", "rtsp://user:secret@host/2")
+    with pytest.raises(SystemExit):  # the stub returns at once, which counts as a stopped camera
+        run.main(["--camera", "a", "--source", "rtsp://host/1", "--camera", "b", "--source", "env:CAM2"])
+    assert sorted(jobs) == [("a", "rtsp://host/1"), ("b", "rtsp://user:secret@host/2")]
+    for bad in (["--source", "rtsp://a", "--source", "rtsp://b"], ["--source", "env:NOT_SET"],
+                ["--camera", "a", "--source", "x.mp4", "--camera", "b", "--source", "rtsp://b"], []):
+        with pytest.raises(SystemExit) as e:
+            run.main(bad)
+        assert e.value.code == 2
+    assert "secret" not in capsys.readouterr().out
+
+
+def test_window_moves_by_exactly_the_shift_the_detector_is_told(live):
+    """Scores of the last window are reused by that shift, so a window must not start a fraction of a second off."""
+    cam = SimpleNamespace(fps=10.0, n=57, at=datetime(2026, 1, 1, tzinfo=timezone.utc), stretch=1, lock=threading.Lock(),
+                          buf=[np.full((4, 4, 3), divmod(i, 256) + (0,), np.uint8) for i in range(57 - 32, 57)])
+    run.RAW_TMP.mkdir()
+    told = []
+    _, frames, end, now = run.detect_window(cam, SimpleNamespace(predict_window=lambda p, s: told.append(s) or []), 30, 1)
+    assert told == [2] and end == 50 and [number(f) for f in frames] == list(range(30, 50))  # 7 newest frames left out
+    assert (cam.at - now).total_seconds() == pytest.approx(0.7)
+
+
+def test_old_raw_window_is_deleted_even_if_the_camera_is_off(live, monkeypatch):
+    run.RAW_TMP.mkdir()
+    old, new = run.RAW_TMP / "old.mp4", run.RAW_TMP / "new.mp4"
+    for f in (old, new):
+        f.write_bytes(b"raw")
+    os.utime(old, (0, 0))
+    monkeypatch.setattr(run, "Camera", lambda *a: SimpleNamespace(lock=threading.Lock(), stretch=0, fps=0.0, n=0, moved=0, buf=[]))
+    real_sleep = time.sleep
+
+    def stop(s):
+        if threading.current_thread() is threading.main_thread():
+            raise KeyboardInterrupt
+        real_sleep(s)  # reader threads of earlier tests
+    monkeypatch.setattr(run.time, "sleep", stop)
+    with pytest.raises(KeyboardInterrupt):
+        run.process_rtsp(live.args, None, stub_detect)
+    assert not old.exists() and new.exists()
+
+
+def test_an_alarm_survives_a_moment_without_gpu_memory(monkeypatch):
+    tries, sent = [], []
+    monkeypatch.setattr(run.time, "sleep", lambda s: None)
+    monkeypatch.setattr(run, "make_media", lambda *a: tries.append(1) or (b"mp4", b"jpg") if len(tries) else tries.append(1) or 1 / 0)
+    monkeypatch.setattr(run, "post_event", lambda *a: sent.append(a) or "e")
+    alarm = {"onset_sec": 1.0, "confidence": 0.9, "bbox": None, "dump_type": "static"}
+    run.handle_alarm(alarm, [np.zeros((8, 8, 3), np.uint8)], 10.0, 0, datetime.now(timezone.utc),
+                     SimpleNamespace(api="", camera="cam-01"), None, stub_detect, "rtsp")
+    assert len(tries) == 2 and len(sent) == 1
+

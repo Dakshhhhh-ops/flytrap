@@ -3,7 +3,7 @@ import { ago, api, byPriority, cleanPhoto, days, DEMO, duration, Locked, newestF
 import MapView from './MapView'
 
 type Tab = 'queue' | 'map' | 'tickets'
-type Toast = { id: number; text: string }
+type Toast = { id: number; text: string; close: () => void; undo?: () => void }
 
 const fmtTime = (ts: string) => new Date(ts).toLocaleString()
 
@@ -12,20 +12,21 @@ export default function App() {
   const [events, setEvents] = useState<Event[] | null>(null)
   const [stats, setStats] = useState<Stats | null>(null)
   const [down, setDown] = useState(false)
+  const [undone, setUndone] = useState(0) // makes the ticket list load again
   const [locked, setLocked] = useState(false) // the server wants an access code we do not have
   const [toasts, setToasts] = useState<Toast[]>([])
   const [reviewer, setReviewer] = useState(() => localStorage.getItem('flytrap.reviewer') ?? (DEMO ? 'Demo visitor' : ''))
-  const [idx, setIdx] = useState(0)
+  const [active, setActive] = useState({ id: '', idx: 0 }) // by id: a new arrival moves every index, and A must not hit another clip
   const [sizes, setSizes] = useState<Record<string, Size>>({}) // corrections to the automatic size, by event
   const [wastes, setWastes] = useState<Record<string, Waste>>({})
 
   const byKey = useRef(false) // scroll to the active card only once J or K is used, not when the page opens
   const decided = useRef(new Set<string>()) // a poll that began before a decision must not bring the card back
 
-  const toast = useCallback((text: string) => {
+  const toast = useCallback((text: string, undo?: () => void) => {
     const id = Date.now() + Math.random()
-    setToasts((t) => [...t, { id, text }])
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5000)
+    const close = () => setToasts((t) => t.filter((x) => x.id !== id))
+    setToasts((t) => [...t, { id, text, close, undo: undo && (() => { close(); undo() }) }])
   }, [])
 
   const poll = useCallback(async () => {
@@ -48,7 +49,11 @@ export default function App() {
   }, [poll])
 
   const list = events ?? []
-  const cur = Math.min(idx, Math.max(list.length - 1, 0))
+  const at = list.findIndex((e) => e.id === active.id)
+  const cur = at >= 0 ? at : Math.min(active.idx, Math.max(list.length - 1, 0)) // decided or gone: the one that took its place
+  const curId = list[cur]?.id ?? ''
+  useEffect(() => setActive({ id: curId, idx: cur }), [curId, cur])
+  const go = (i: number) => list[i] && setActive({ id: list[i].id, idx: i })
 
   const decide = useCallback(
     async (ev: Event, reason?: RejectReason) => {
@@ -58,7 +63,17 @@ export default function App() {
         if (reason) await api.reject(ev.id, reviewer, reason)
         else await api.approve(ev.id, reviewer, sizes[ev.id] ?? ev.size_estimate, wastes[ev.id] ?? 'mixed')
         poll() // the totals change now, not at the next poll
-        toast(reason ? `Rejected (${reason.replace('_', ' ')}): ${ev.camera_name}` : `Approved, ticket created: ${ev.camera_name}`)
+        toast(reason ? `Rejected (${reason.replace('_', ' ')}): ${ev.camera_name}` : `Approved, ticket created: ${ev.camera_name}`, async () => {
+          try {
+            await api.undo(ev.id, reviewer)
+            toast(`Back in the queue: ${ev.camera_name}`)
+          } catch (e) {
+            toast(`Could not undo ${ev.camera_name}: ${(e as Error).message}`)
+          }
+          decided.current.delete(ev.id) // also after an error: the reply may be lost although the undo worked
+          setUndone((n) => n + 1)
+          poll()
+        })
       } catch (e) {
         decided.current.delete(ev.id)
         setEvents((l) => (l && !l.some((x) => x.id === ev.id) ? [...l, ev].sort(newestFirst) : l))
@@ -70,19 +85,20 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (tab !== 'queue' || !reviewer || e.ctrlKey || e.metaKey || e.altKey) return
+      if (tab !== 'queue' || !reviewer || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return // a held A must not approve the whole queue
       if ((e.target as HTMLElement).closest('input, select, textarea')) return
       const ev = list[cur]
       const k = e.key.toLowerCase()
       if (k === 'j' || k === 'k') byKey.current = true
-      if (k === 'j') setIdx(Math.min(cur + 1, list.length - 1))
-      else if (k === 'k') setIdx(Math.max(cur - 1, 0))
+      if (k === 'j') go(cur + 1)
+      else if (k === 'k') go(cur - 1)
       else if (k === 'a' && ev) decide(ev)
       else if (k === 'r' && ev) decide(ev, 'not_dumping')
+      else if (k === 'u') toasts.filter((t) => t.undo).at(-1)?.undo?.()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [tab, reviewer, list, cur, decide])
+  }, [tab, reviewer, list, cur, decide, toasts])
 
   return (
     <>
@@ -107,6 +123,17 @@ export default function App() {
       <StatsBar stats={stats} />
       {down && <p className="banner" role="alert">API unreachable. Retrying every 5 seconds.</p>}
 
+      {!!stats?.silent_cameras?.length && (
+        <p className="banner" role="alert">
+          Not watching: {stats.silent_cameras.map((c) => `${c.name} (last seen ${fmtTime(c.last_seen_ts)})`).join(', ')}. Check the camera and its worker.
+        </p>
+      )}
+
+      {/* before main, so that Undo is a few Tab presses away and not behind every card */}
+      <div className="toasts" aria-live="polite" role="status">
+        {toasts.map((t) => <ToastLine key={t.id} toast={t} />)}
+      </div>
+
       <main>
         {(locked || (tab === 'queue' && !reviewer)) && <ReviewerForm name0={reviewer} locked={locked} onSave={async (n) => {
           if (!DEMO) await api.login()
@@ -120,10 +147,10 @@ export default function App() {
           : list.length === 0 ? <p className="empty">No pending events. New detections will appear here automatically.</p>
           : (
             <>
-              <p className="keys">Keys: <kbd>A</kbd> approve · <kbd>R</kbd> reject (not dumping) · <kbd>J</kbd>/<kbd>K</kbd> next/previous</p>
+              <p className="keys">Keys: <kbd>A</kbd> approve · <kbd>R</kbd> reject (not dumping) · <kbd>J</kbd>/<kbd>K</kbd> next/previous · <kbd>U</kbd> undo</p>
               <ol className="queue">
                 {list.map((ev, i) => (
-                  <Card key={ev.id} ev={ev} active={i === cur} follow={byKey.current} onFocus={() => setIdx(i)} onDecide={decide}
+                  <Card key={ev.id} ev={ev} active={i === cur} follow={byKey.current} onFocus={() => go(i)} onDecide={decide}
                     size={sizes[ev.id] ?? ev.size_estimate} onSize={(s) => setSizes((m) => ({ ...m, [ev.id]: s }))}
                     waste={wastes[ev.id] ?? 'mixed'} onWaste={(w) => setWastes((m) => ({ ...m, [ev.id]: w }))} />
                 ))}
@@ -132,13 +159,23 @@ export default function App() {
           )
         )}
         {!locked && tab === 'map' && <MapView />}
-        {!locked && tab === 'tickets' && <Tickets toast={toast} reviewer={reviewer} onChange={poll} />}
+        {!locked && tab === 'tickets' && <Tickets reload={undone} toast={toast} reviewer={reviewer} onChange={poll} />}
       </main>
-
-      <div className="toasts" aria-live="polite" role="status">
-        {toasts.map((t) => <p key={t.id} className="toast">{t.text}</p>)}
-      </div>
     </>
+  )
+}
+
+function ToastLine({ toast: { text, close, undo } }: { toast: Toast }) {
+  const [held, setHeld] = useState(false) // stays while the mouse or the focus is on it
+  useEffect(() => {
+    if (held) return
+    const t = setTimeout(close, undo ? 12000 : 5000) // long enough to notice a mistake
+    return () => clearTimeout(t)
+  }, [held]) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <p className="toast" onMouseEnter={() => setHeld(true)} onMouseLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
+      {text}{undo && <> <button className="link" onClick={undo}>Undo</button></>}
+    </p>
   )
 }
 
@@ -192,14 +229,16 @@ function Card({ ev, active, follow, size, waste, onFocus, onSize, onWaste, onDec
   ev: Event; active: boolean; follow: boolean; size: Size; onFocus: () => void; onSize: (s: Size) => void; waste: Waste; onWaste: (w: Waste) => void; onDecide: (ev: Event, reason?: RejectReason) => void
 }) {
   const [reason, setReason] = useState<RejectReason>('not_dumping')
+  const el = useRef<HTMLLIElement>(null)
+  useEffect(() => { if (active && follow) el.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [active, follow])
   return (
     <li
       className={`card${active ? ' active' : ''}`}
       onFocusCapture={onFocus}
-      ref={(el) => { if (active && follow && el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }}
+      ref={el}
       aria-current={active || undefined}
     >
-      <video src={ev.clip_url} poster={ev.still_url} autoPlay muted loop playsInline controls
+      <video src={ev.clip_url ?? undefined} poster={ev.still_url ?? undefined} autoPlay muted loop playsInline controls
         aria-label={`Blurred clip from ${ev.camera_name}`} />
       <div className="meta">
         <h2>{ev.camera_name}</h2>
@@ -242,7 +281,7 @@ function Card({ ev, active, follow, size, waste, onFocus, onSize, onWaste, onDec
   )
 }
 
-function Tickets({ toast, reviewer, onChange }: { toast: (t: string) => void; reviewer: string; onChange: () => void }) {
+function Tickets({ toast, reviewer, onChange, reload }: { reload: number; toast: (t: string) => void; reviewer: string; onChange: () => void }) {
   const [tickets, setTickets] = useState<Ticket[] | null>(null)
   const [err, setErr] = useState(false)
   const [closing, setClosing] = useState<string | null>(null)
@@ -252,14 +291,20 @@ function Tickets({ toast, reviewer, onChange }: { toast: (t: string) => void; re
     load()
     const t = setInterval(load, 5000)
     return () => clearInterval(t)
-  }, [load])
+  }, [load, reload])
 
   if (tickets === null) return <p className="empty">{err ? 'Could not load tickets.' : 'Loading…'}</p>
   if (tickets.length === 0) return <p className="empty">No tickets yet. Approve a clip in the review queue to create one.</p>
   const open = tickets.filter((t) => t.status === 'open').sort(byPriority)
   const done = tickets.filter((t) => t.status === 'closed').sort((a, b) => b.closed_at!.localeCompare(a.closed_at!))
+  const download = async () => {
+    const url = URL.createObjectURL(await api.ticketsCsv())
+    Object.assign(document.createElement('a'), { href: url, download: 'flytrap-tickets.csv' }).click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
   return (
     <>
+      {!DEMO && <button className="secondary export" onClick={() => download().catch((e) => toast(`Could not export: ${(e as Error).message}`))}>Export all as CSV</button>}
       {open.length === 0 ? <p>No open tickets.</p> : (
         <table className="tickets">
           <caption>Open cleanup tickets, highest priority first</caption>

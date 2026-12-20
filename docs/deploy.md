@@ -16,6 +16,7 @@ Any host that runs a Dockerfile can run this one. For real use, put it behind yo
 - On start, `python -m api.seed --if-empty` seeds the database only when it is empty. Then uvicorn listens on `$PORT`, default 8080.
 - The SQLite database and clips live in `/data` (`FLYTRAP_DB=/data/flytrap.db`, `FLYTRAP_CLIPS=/data/clips`). Without a volume, every restart or redeploy goes back to fresh demo data. 
 - Set `FLYTRAP_REVIEWER_TOKEN` and `FLYTRAP_WORKER_TOKEN` as secrets in the host's env settings. When they are unset, the endpoints are open, which is local-dev mode.
+- `FLYTRAP_KEEP_DAYS` (default 30) is how long clips are kept after a rejection or a finished cleanup; 0 keeps them.
 
 ```bash
 docker build -t flytrap .

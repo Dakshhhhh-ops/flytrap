@@ -38,7 +38,7 @@ const ticket = (r: Row): Ticket => {
   const dry = t.waste === 'mattress' || t.waste === 'cardboard'
   return {
     id: r.id, event_id: r.id, camera_id: r.camera_id, camera_name: r.camera_name, lat: r.lat, lon: r.lon, size_estimate: r.size_estimate,
-    still_url: r.still_url, status: t.closed ? 'closed' : 'open', created_at: t.created, closed_at: t.closed ?? null, onset_ts: r.onset_ts,
+    still_url: r.still_url!, status: t.closed ? 'closed' : 'open', created_at: t.created, closed_at: t.closed ?? null, onset_ts: r.onset_ts,
     waste_type: t.waste, destination: DESTINATION[t.waste], after_url: t.closed ? r.after : null, weight_kg: t.kg ?? null,
     recovered_kg: t.recovered ?? null, priority: (hours(r.onset_ts, t.closed) + 2) * WEIGHT[r.size_estimate] * (dry ? 2 : 1),
     keep_dry: dry, earlier_dumps: t.earlier, dumped_again: false, clean_days: t.closed ? hours(t.closed) / 24 : null,
@@ -53,6 +53,7 @@ export function answer(path: string, body?: unknown): unknown {
   const status = url.searchParams.get('status')
   if (action) {
     const r = rows.find((x) => x.id === decodeURIComponent(id))!
+    if (action === 'undo') return Object.assign(r, { status: 'pending', ticket: undefined })
     if (action === 'reject') return Object.assign(r, { status: 'rejected' })
     if (action === 'approve') {
       const b = body as { size: Size; waste_type: Waste }
@@ -78,7 +79,7 @@ export function answer(path: string, body?: unknown): unknown {
     pending: n('pending'), approved: n('approved'), rejected: n('rejected'), open_tickets: tickets().length - done.length,
     median_minutes_dump_to_ticket: median(tickets().map((t) => hours(t.onset_ts, t.created_at) * 60)),
     kg_removed: done.reduce((a, t) => a + t.weight_kg!, 0), kg_recovered: done.reduce((a, t) => a + t.recovered_kg!, 0),
-    median_hours_dump_to_clean: median(done.map((t) => hours(t.onset_ts, t.closed_at!))), cleanups: done.length, still_clean: done.length,
+    median_hours_dump_to_clean: median(done.map((t) => hours(t.onset_ts, t.closed_at!))), cleanups: done.length, still_clean: done.length, silent_cameras: [],
   }
   return s
 }

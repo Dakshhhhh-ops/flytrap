@@ -4,15 +4,19 @@ Privacy rule: every frame is blurred in memory before it reaches ffmpeg or a jpg
 """
 import argparse
 import collections
+import copy
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
 import time
+import traceback
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 import cv2
 import httpx
@@ -31,7 +35,10 @@ RTSP_BUFFER_SEC, RTSP_STEP_SEC, DEDUP_SEC = 40.0, 10.0, 60.0
 BLUR_CONF = 0.10  # low on purpose: an extra blur costs nothing, a missed person is a privacy leak
 DETECT_FPS = 10  # look for people this often; CARRY_SEC covers the frames in between
 CARRY_SEC = 0.5  # each box also blurs this many seconds before and after, covering one-frame misses
-# raw RTSP windows go here (outside OneDrive/%TEMP% sync), wiped at start so a crash leaves nothing behind
+STILL_WIDTH, STILL_PIXELS = 160, 3  # movement check on a tiny copy; 3 changed pixels let through all 249 labelled dumps
+RATE_SKIP_SEC, RATE_SEC = 2.0, 5.0  # a new stream first delivers a burst; after that, count its frames this long
+# raw RTSP windows go here (outside OneDrive/%TEMP% sync); one older than RAW_MAX_AGE was left by a crash and is wiped
+RAW_MAX_AGE = 300
 RAW_TMP = Path(os.environ.get("FLYTRAP_TMP", "C:/dev/flytrap-tmp" if os.name == "nt" else "/tmp/flytrap-tmp"))
 
 
@@ -45,10 +52,11 @@ def size_estimate(bbox, frame_w, frame_h):
 def yolo_detector():
     from ultralytics import YOLO
 
-    model = YOLO(YOLO_WEIGHTS)
+    model, lock = YOLO(YOLO_WEIGHTS), threading.Lock()  # clips of two cameras can be blurred at the same time
 
     def detect(frame):
-        r = model(frame, classes=BLUR_CLASSES, conf=BLUR_CONF, verbose=False)[0]
+        with lock:
+            r = model(frame, classes=BLUR_CLASSES, conf=BLUR_CONF, verbose=False)[0]
         # 5th value: is it a vehicle (may stand still and be missed later)
         return [(*map(int, b), c != 0) for b, c in zip(r.boxes.xyxy.tolist(), r.boxes.cls.tolist())]
 
@@ -181,43 +189,71 @@ def build_meta(camera_id, alarm, onset_ts, frame_w, frame_h, source, model):
     }
 
 
+def auth():
+    tok = os.environ.get("FLYTRAP_WORKER_TOKEN")
+    return {"Authorization": f"Bearer {tok}"} if tok else {}
+
+
 def post_event(api, meta, clip, still, client=None, retries=3):
     """POST multipart event; on final failure save to the outbox. Returns event id or None.
     Every try carries the same event_id, so a reply lost on the way back cannot create a second event."""
     meta = {"event_id": uuid.uuid4().hex, **meta}
     client = client or httpx.Client(timeout=60)
-    tok = os.environ.get("FLYTRAP_WORKER_TOKEN")
-    headers = {"Authorization": f"Bearer {tok}"} if tok else {}
     files = {"clip": ("clip.mp4", clip, "video/mp4"), "still": ("still.jpg", still, "image/jpeg")}
+    d = OUTBOX / meta["event_id"]
     for attempt in range(retries):
         try:
-            r = client.post(f"{api.rstrip('/')}/api/events", data={"meta": json.dumps(meta)}, files=files,
-                            headers=headers)
+            r = client.post(f"{api.rstrip('/')}/api/events", data={"meta": json.dumps(meta)}, files=files, headers=auth())
             r.raise_for_status()
             return r.json()["id"]
         except (httpx.HTTPError, KeyError, ValueError) as e:
             print(f"POST failed ({attempt + 1}/{retries}): {e}")
+            if isinstance(e, httpx.HTTPStatusError) and e.response.status_code in (413, 415, 422):
+                d = OUTBOX / "refused" / meta["event_id"]  # the API will never take it: keep it, but stop resending
+                break
             if attempt < retries - 1:
                 time.sleep(2 ** attempt)
-    d = OUTBOX / meta["event_id"]
     d.mkdir(parents=True, exist_ok=True)
-    (d / "meta.json").write_text(json.dumps(meta))
     (d / "clip.mp4").write_bytes(clip)
     (d / "still.jpg").write_bytes(still)
+    (d / "meta.tmp").write_text(json.dumps(meta))
+    os.replace(d / "meta.tmp", d / "meta.json")  # last: flush_outbox takes a folder only once this exists
     print(f"saved to outbox: {d}")
     return None
 
 
-def flush_outbox(api, client=None):
-    import shutil
-
-    for d in sorted(OUTBOX.glob("*")) if OUTBOX.exists() else []:
-        meta = json.loads((d / "meta.json").read_text())
-        clip, still = (d / "clip.mp4").read_bytes(), (d / "still.jpg").read_bytes()
-        eid = post_event(api, {"event_id": d.name, **meta}, clip, still, client)
+def flush_outbox(api, client=None, retries=3):
+    for f in sorted(OUTBOX.glob("*/meta.json")):
+        d = f.parent
+        try:
+            clip, still = (d / "clip.mp4").read_bytes(), (d / "still.jpg").read_bytes()
+            meta = {"event_id": d.name, **json.loads(f.read_text())}
+        except (OSError, ValueError) as e:  # one damaged folder must not hold back the others
+            print(f"cannot read {d}: {e}")
+            continue
+        eid = post_event(api, meta, clip, still, client, retries)
         print(d.name, "->", eid)
-        if eid:  # only now: the saved copy may be the last one
+        if eid or (OUTBOX / "refused" / d.name).exists():  # only now: the saved copy may be the last one
             shutil.rmtree(d)
+
+
+_flushing = threading.Lock()
+
+
+def heartbeat(args, client=None):
+    """Tell the API this camera is being watched. If that works, the API is back: send what waits in the outbox."""
+    try:
+        (client or httpx).post(f"{args.api.rstrip('/')}/api/cameras/{quote(args.camera, safe='')}/heartbeat",
+                               headers=auth(), timeout=5).raise_for_status()
+    except httpx.HTTPError as e:
+        return print(f"{args.camera}: heartbeat failed: {e}")
+    if any(OUTBOX.glob("*/meta.json")) and _flushing.acquire(blocking=False):
+        def flush():
+            try:
+                flush_outbox(args.api, client, retries=1)
+            finally:
+                _flushing.release()
+        threading.Thread(target=flush).start()
 
 
 def load_predictor(kind, weights):
@@ -231,7 +267,15 @@ def load_predictor(kind, weights):
 
 
 def handle_alarm(alarm, frames, fps, onset_idx, onset_ts, args, predictor, detect, source, client=None):
-    clip, still = make_media(frames, fps, onset_idx, detect)
+    for attempt in range(3):  # this dump is not looked at again, so a full GPU for a moment must not lose it
+        try:
+            clip, still = make_media(frames, fps, onset_idx, detect)
+            break
+        except Exception:
+            if attempt == 2:
+                raise
+            traceback.print_exc()
+            time.sleep(10)
     h, w = frames[0].shape[:2]
     meta = build_meta(args.camera, alarm, onset_ts, w, h, source, getattr(predictor, "name", "flytrap-v1"))
     eid = post_event(args.api, meta, clip, still, client)
@@ -271,70 +315,182 @@ def unlink_retry(path, tries=10):
     print(f"WARNING: could not delete raw temp file {path}")
 
 
-def process_rtsp(args, predictor, detect):
-    RAW_TMP.mkdir(parents=True, exist_ok=True)
-    for old in RAW_TMP.glob("*.mp4"):  # leftovers from a crash hold raw footage
-        unlink_retry(old)
-    getattr(predictor, "warm_up", lambda: None)()  # before reading: loading takes longer than the stream can wait
-    detect(np.zeros((270, 480, 3), np.uint8))
-    cap = cv2.VideoCapture(args.source)
-    src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-    stride = frame_stride(src_fps)
-    fps = src_fps / stride
-    buf = collections.deque(maxlen=int(RTSP_BUFFER_SEC * fps))
-    step, n, done, last_alarm, lock = int(RTSP_STEP_SEC * fps), 0, None, None, threading.Lock()
+def wipe_raw():
+    """Delete raw windows left by a crash, of this worker or another one."""
+    for f in RAW_TMP.glob("*.mp4"):
+        try:
+            if time.time() - f.stat().st_mtime > RAW_MAX_AGE:
+                unlink_retry(f)
+        except FileNotFoundError:
+            pass  # another camera's thread was faster
 
-    def read():
-        """Keep reading while the detector is busy, so each window holds the newest frames."""
-        nonlocal cap, n, done
-        seen = 0
-        while True:
-            ok, f = cap.read()
-            if not ok:
-                print("stream ended or dropped; reconnecting in 5 s")
-                time.sleep(5)
-                cap = cv2.VideoCapture(args.source)
-                with lock:
-                    buf.clear()  # times in a window that spans the gap would be wrong
-                    done = None
-                continue
-            seen += 1
-            if seen % stride:
-                continue
-            f = shrink(f)
-            with lock:
-                buf.append(f)
-                n += 1
 
-    threading.Thread(target=read, daemon=True).start()
+def tiny(frame):
+    h, w = frame.shape[:2]
+    g = cv2.resize(frame, (STILL_WIDTH, max(1, round(h * STILL_WIDTH / w))), interpolation=cv2.INTER_AREA)
+    return cv2.GaussianBlur(cv2.cvtColor(g, cv2.COLOR_BGR2GRAY), (3, 3), 0)
+
+
+def moves(a, b):
+    return np.count_nonzero(cv2.absdiff(a, b) > MOVE_DIFF) >= STILL_PIXELS
+
+
+def pack(frame):
+    return cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 95])[1]
+
+
+def unpack(jpg):
+    return cv2.imdecode(jpg, cv2.IMREAD_COLOR)
+
+
+def true_fps(cap):
+    """Frames per second as they arrive; None if the stream ends. Cameras often report 0, 90000 or a rate they do not
+    keep, and every time in a window is worked out from it. The reported rate is used if it is about right."""
+    said, start, first, n = cap.get(cv2.CAP_PROP_FPS), time.monotonic(), None, 0
     while True:
-        with lock:
-            ready = len(buf) == buf.maxlen and (done is None or n - done >= step)
+        if not cap.grab():
+            return None
+        t = time.monotonic()
+        if t - start < RATE_SKIP_SEC:
+            continue
+        if first is None:
+            first = t
+            continue
+        n += 1
+        if t - first >= RATE_SEC:
+            break
+    real = n / (t - first)
+    if said > 0 and abs(real / said - 1) < 0.15:
+        return said
+    print(f"camera reports {said:g} frames per second but sends {real:.1f}; using that")
+    return real
+
+
+class Camera:
+    """One live stream. A thread keeps its newest frames in memory, shrunk and as JPEG: raw, 40 s would be about 1 GB."""
+
+    def __init__(self, name, source):
+        self.name, self.source, self.lock = name, source, threading.Lock()
+        self.fps, self.buf = 0.0, collections.deque(maxlen=1)
+        self.n = 0  # frames kept so far
+        self.at = None  # when the newest one arrived
+        self.moved = 0  # n at the last frame in which something moved
+        self.stretch = 0  # counts connections: times in a window that spans a gap would be wrong
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        """Keep reading while the detector is busy, so each window holds the newest frames."""
+        while True:
+            try:
+                self._read()
+            except Exception:
+                traceback.print_exc()
+            print(f"{self.name}: no stream; trying again in 5 s")
+            time.sleep(5)
+
+    def _read(self):
+        cap = cv2.VideoCapture(self.source)
+        try:
+            src_fps = true_fps(cap)
+            if not src_fps:
+                return
+            stride = frame_stride(src_fps)
+            with self.lock:
+                self.fps = src_fps / stride
+                # a window ends up to a second before the newest frame, see detect_window
+                self.buf = collections.deque(maxlen=int(RTSP_BUFFER_SEC * self.fps) + int(self.fps) + 2)
+                self.stretch += 1
+            past, seen = collections.deque(maxlen=max(1, round(MOVE_SEC * self.fps))), 0
+            while True:
+                ok, f = cap.read()
+                if not ok:
+                    return
+                seen += 1
+                if seen % stride:
+                    continue
+                f = shrink(f)
+                small, jpg = tiny(f), pack(f)
+                moving = len(past) < past.maxlen or moves(past[0], small)
+                past.append(small)
+                with self.lock:
+                    self.buf.append(jpg)
+                    self.n += 1
+                    self.at = datetime.now(timezone.utc)
+                    if moving:
+                        self.moved = self.n
+        finally:
+            cap.release()
+
+
+_gpu = threading.Lock()  # cameras take turns: the networks and the tracker are shared
+
+
+def detect_window(cam, predictor, scored, stretch):
+    """Run the detector on the newest window. Returns (alarms, packed frames, n at its end, time of its end)."""
+    with cam.lock:
+        if cam.stretch != stretch:
+            return None  # reconnected while this camera waited for its turn
+        # move on by whole seconds, so that scores of the previous window can be reused
+        shift = None if scored is None else int((cam.n - scored) / cam.fps)
+        end = cam.n if shift is None else scored + round(shift * cam.fps)
+        stop = len(cam.buf) - (cam.n - end)
+        frames = list(cam.buf)[max(0, stop - int(RTSP_BUFFER_SEC * cam.fps)):stop]
+        now = cam.at - timedelta(seconds=(cam.n - end) / cam.fps)
+    # predictor takes a path: raw window lives in a temp file only for this call
+    fd, tmp = tempfile.mkstemp(suffix=".mp4", dir=RAW_TMP)
+    os.close(fd)
+    try:
+        h, w = unpack(frames[0]).shape[:2]
+        vw = cv2.VideoWriter(tmp, cv2.VideoWriter_fourcc(*"mp4v"), cam.fps, (w, h))
+        for fr in frames:
+            vw.write(unpack(fr))
+        vw.release()
+        live = getattr(predictor, "predict_window", None)
+        return (live(tmp, shift) if live else predictor.predict(tmp)), frames, end, now
+    finally:
+        unlink_retry(tmp)
+
+
+def process_rtsp(args, predictor, detect):
+    """Watch one camera until the process ends. An error costs one window, not the camera."""
+    RAW_TMP.mkdir(parents=True, exist_ok=True)
+    cam = Camera(args.camera, args.source)
+    stretch, done, scored, last_alarm = 0, None, None, None  # done, scored: n at the last window looked at / scored
+    next_wipe = 0.0
+    while True:
+        if time.monotonic() >= next_wipe:  # also while the camera is off or nothing moves
+            wipe_raw()
+            next_wipe = time.monotonic() + 60
+        with cam.lock:
+            if cam.stretch != stretch:
+                stretch, done, scored = cam.stretch, None, None
+            fps, waited = cam.fps, None if done is None else cam.n - done
+            size = int(RTSP_BUFFER_SEC * fps)
+            ready = stretch and len(cam.buf) >= size and (waited is None or waited >= int(RTSP_STEP_SEC * fps))
+            still = cam.n - cam.moved >= size
             if ready:
-                # move on by whole seconds, so that scores of the previous window can be reused
-                shift = None if done is None else int((n - done) / fps)
-                end = n if shift is None else done + round(shift * fps)
-                frames = list(buf)[:len(buf) - (n - end)]
-                now = datetime.now(timezone.utc) - timedelta(seconds=(n - end) / fps)
-                if shift and shift > RTSP_BUFFER_SEC - POST_SEC:
-                    print(f"WARNING: detector is too slow for this stream, {shift} s since the last window")
-                done = end
+                done = cam.n
         if not ready:
             time.sleep(0.1)
             continue
-        # predictor takes a path: raw window lives in a temp file only for this call
-        fd, tmp = tempfile.mkstemp(suffix=".mp4", dir=RAW_TMP)
-        os.close(fd)
+        if still:  # nothing moved in the whole window, so nothing was dumped: leave the GPU to other cameras
+            heartbeat(args)
+            continue
+        if waited and waited / fps > RTSP_BUFFER_SEC - POST_SEC:
+            print(f"WARNING: {args.camera}: too slow for this stream, {waited / fps:.0f} s since the last window")
         try:
-            h, w = frames[0].shape[:2]
-            vw = cv2.VideoWriter(tmp, cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
-            for fr in frames:
-                vw.write(fr)
-            vw.release()
-            live = getattr(predictor, "predict_window", None)
-            alarms = live(tmp, shift) if live else predictor.predict(tmp)
-        finally:
-            unlink_retry(tmp)
+            with _gpu:
+                found = detect_window(cam, predictor, scored, stretch)
+        except Exception:
+            traceback.print_exc()
+            print(f"{args.camera}: the detector failed on this window; going on with the next")
+            scored = None
+            continue
+        if not found:
+            continue
+        alarms, frames, end, now = found
+        done = scored = end
+        heartbeat(args)
         if not alarms or alarms[0]["confidence"] < args.min_confidence:
             continue
         alarm = alarms[0]
@@ -346,22 +502,23 @@ def process_rtsp(args, predictor, detect):
         short = onset_idx + int(POST_SEC * fps) - len(frames)
         if short > 0:  # late in the window: wait for the rest of the clip, the next window may start after this dump
             stop = time.monotonic() + 2 * POST_SEC
-            while n - end < short and time.monotonic() < stop:
+            while cam.n - end < short and cam.stretch == stretch and time.monotonic() < stop:
                 time.sleep(0.1)
-            with lock:
-                if n - end <= len(buf):  # else the stream dropped or moved on too far: send the shorter clip
-                    frames += list(buf)[len(buf) - (n - end):][:short]
+            with cam.lock:
+                if cam.stretch == stretch and cam.n - end <= len(cam.buf):  # else send the shorter clip
+                    frames += list(cam.buf)[len(cam.buf) - (cam.n - end):][:short]
         lo = max(0, onset_idx - int(PRE_SEC * fps))
+        clip = [unpack(f) for f in frames[lo:onset_idx + int(POST_SEC * fps)]]
         # in the background, so that the stream stays watched while the clip is blurred and sent
         threading.Thread(target=handle_alarm, args=(
-            alarm, frames[lo:onset_idx + int(POST_SEC * fps)], fps, onset_idx - lo, onset_ts,
-            args, predictor, detect, "rtsp")).start()
+            alarm, clip, fps, onset_idx - lo, onset_ts, args, predictor, detect, "rtsp")).start()
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description="FlyTrap worker")
-    p.add_argument("--camera", default="cam-01")
-    p.add_argument("--source", help="video file or rtsp:// url")
+    p.add_argument("--camera", action="append", help="camera id (default cam-01); repeat for each --source")
+    p.add_argument("--source", action="append", help="video file or rtsp:// url, or env:NAME to read it from an environment "
+                   "variable, which keeps a camera password off the command line; repeat to watch several streams")
     p.add_argument("--api", default="http://localhost:8000")
     p.add_argument("--weights", default=None)
     p.add_argument("--predictor", choices=["flytrap", "framediff"], default="flytrap")
@@ -371,13 +528,31 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.flush_outbox:
         return flush_outbox(args.api)
-    if not args.source:
+    sources, cameras = args.source or [], args.camera or ["cam-01"]
+    if not sources:
         p.error("--source is required")
+    try:
+        sources = [os.environ[s[4:]] if s.startswith("env:") else s for s in sources]
+    except KeyError as e:
+        p.error(f"environment variable {e} is not set")
+    live = [s.startswith(("rtsp://", "rtsps://")) for s in sources]
+    if len(set(cameras)) != len(sources):
+        p.error("give every --source its own --camera")
+    if len(sources) > 1 and not all(live):
+        p.error("several sources at once only work for rtsp:// streams")
     predictor, detect = load_predictor(args.predictor, args.weights), yolo_detector()
-    if args.source.startswith("rtsp://"):
-        process_rtsp(args, predictor, detect)
-    else:
-        process_file(args, predictor, detect)
+    jobs = [argparse.Namespace(**{**vars(args), "camera": c, "source": s}) for c, s in zip(cameras, sources)]
+    if not live[0]:
+        return process_file(jobs[0], predictor, detect)
+    getattr(predictor, "warm_up", lambda: None)()  # before reading: loading takes longer than a stream can wait
+    detect(np.zeros((270, 480, 3), np.uint8))
+    # each camera gets its own copy, which remembers its last window; the networks behind them are shared
+    threads = [threading.Thread(target=process_rtsp, args=(j, copy.copy(predictor), detect), daemon=True) for j in jobs]
+    for t in threads:
+        t.start()
+    while all(t.is_alive() for t in threads):
+        time.sleep(1)
+    raise SystemExit("a camera thread stopped")  # not expected; let the service manager restart the worker
 
 
 if __name__ == "__main__":

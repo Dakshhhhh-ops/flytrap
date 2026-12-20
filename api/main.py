@@ -1,5 +1,9 @@
+import asyncio
+import contextlib
+import csv
 import hashlib
 import hmac
+import io
 import json
 import logging
 import os
@@ -7,12 +11,13 @@ import shutil
 import sqlite3
 import statistics
 import subprocess
+import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import Cookie, Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import Cookie, Depends, FastAPI, File, Form, Header, HTTPException, Path as ApiPath, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -24,7 +29,10 @@ DB = Path(os.environ.get("FLYTRAP_DB", ROOT / "flytrap.db"))
 CLIPS = Path(os.environ.get("FLYTRAP_CLIPS", ROOT / "clips"))
 MAX_CLIP = 50 * 1024 * 1024
 MAX_STILL = 5 * 1024 * 1024
-MAX_BODY = MAX_CLIP + MAX_STILL + 64 * 1024  # both files plus the meta field and multipart overhead
+SMALL_BODY = 64 * 1024  # JSON bodies, and the form fields and multipart overhead of an upload
+MAX_BODY = MAX_CLIP + MAX_STILL + SMALL_BODY
+KEEP_DAYS = float(os.environ.get("FLYTRAP_KEEP_DAYS", 30))  # 0 = keep every clip
+SILENT_AFTER = timedelta(minutes=5)  # a live worker reports every 10 to 40 s
 log = logging.getLogger("flytrap")
 SIZE_WEIGHT = {"small": 1, "medium": 2, "large": 3}
 HEAD_START = 2  # hours added to every age, so that size already counts for a dump that just happened
@@ -45,6 +53,7 @@ CREATE TABLE IF NOT EXISTS tickets (id TEXT PRIMARY KEY, event_id TEXT, status T
   waste_type TEXT, after_photo TEXT, weight_kg REAL, recovered_kg REAL);
 CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, who TEXT, what TEXT, event_id TEXT,
   reason TEXT, note TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS cameras (camera_id TEXT PRIMARY KEY, seen_at TEXT);
 """
 
 
@@ -112,12 +121,16 @@ def cam(camera_id: str) -> dict:
     return CAMERAS.get(camera_id, {"name": camera_id, "lat": None, "lon": None})
 
 
+def media_url(name: Optional[str]) -> Optional[str]:
+    return f"/clips/{name}" if name else None  # None: deleted by purge()
+
+
 def event_out(r: sqlite3.Row) -> dict:
     c = cam(r["camera_id"])
     return {"id": r["id"], "camera_id": r["camera_id"], "camera_name": c["name"], "lat": c["lat"], "lon": c["lon"],
             "onset_ts": r["onset_ts"], "dump_type": r["dump_type"], "confidence": r["confidence"],
-            "size_estimate": r["size_estimate"], "source": r["source"], "status": r["status"], "clip_url": f"/clips/{r['clip']}",
-            "still_url": f"/clips/{r['still']}", "created_at": r["created_at"], "reviewed_at": r["reviewed_at"]}
+            "size_estimate": r["size_estimate"], "source": r["source"], "status": r["status"], "clip_url": media_url(r["clip"]),
+            "still_url": media_url(r["still"]), "created_at": r["created_at"], "reviewed_at": r["reviewed_at"]}
 
 
 def ticket_out(r: sqlite3.Row) -> dict:
@@ -128,12 +141,12 @@ def ticket_out(r: sqlite3.Row) -> dict:
     waste = r["waste_type"] or "mixed"
     clean_until = r["next_dump"] or now()
     return {"id": r["id"], "event_id": r["event_id"], "camera_id": r["camera_id"], "camera_name": c["name"],
-            "lat": c["lat"], "lon": c["lon"], "size_estimate": r["size_estimate"], "still_url": f"/clips/{r['still']}", "status": r["status"],
+            "lat": c["lat"], "lon": c["lon"], "size_estimate": r["size_estimate"], "still_url": media_url(r["still"]), "status": r["status"],
             "onset_ts": r["onset_ts"], "created_at": r["created_at"], "closed_at": r["closed_at"],
             "waste_type": waste, "destination": DESTINATION[waste], "keep_dry": waste in KEEP_DRY,
             "earlier_dumps": r["earlier_dumps"], "dumped_again": bool(r["closed_at"] and r["next_dump"]),
             "clean_days": round((parse(clean_until) - end).total_seconds() / 86400, 2) if r["closed_at"] else None,
-            "after_url": f"/clips/{r['after_photo']}" if r["after_photo"] else None,
+            "after_url": media_url(r["after_photo"]),
             "weight_kg": r["weight_kg"], "recovered_kg": r["recovered_kg"],
             "priority": round((age_hours + HEAD_START) * SIZE_WEIGHT[r["size_estimate"]]
                               * (DRY_WEIGHT if waste in KEEP_DRY else 1), 3)}
@@ -181,21 +194,67 @@ def media_auth(flytrap_media: str = Cookie(""), authorization: str = Header(""))
 
 
 class BodyLimit:
-    """Refuse oversized event uploads from the Content-Length header, before the multipart parser spools them.
-    The server (h11/httptools) rejects a body longer than its Content-Length, so the header is binding."""
+    """Refuse oversized bodies from the Content-Length header, before the multipart parser spools them: the parser
+    runs before the token check. The server (h11/httptools) rejects a body longer than its Content-Length."""
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope["method"] == "POST" and scope["path"] == "/api/events":
+        if scope["type"] == "http" and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
+            path = scope["path"]
+            limit = MAX_BODY if path == "/api/events" else MAX_STILL + SMALL_BODY if path.endswith("/close") else SMALL_BODY
             cl = dict(scope["headers"]).get(b"content-length")
-            if cl is None or not cl.isdigit() or int(cl) > MAX_BODY:
+            if cl is None or not cl.isdigit() or int(cl) > limit:
                 code = 411 if cl is None else 413
                 return await PlainTextResponse("upload too large or without Content-Length", code)(scope, receive, send)
         await self.app(scope, receive, send)
 
 
-app = FastAPI(title="FlyTrap")
+def purge() -> int:
+    """Delete media nobody needs any more: KEEP_DAYS after a rejection the clip and still, after a cleanup the clip.
+    The rows, the audit log and the before and after photos of a cleanup stay."""
+    if KEEP_DAYS <= 0:
+        return 0
+    old = iso(datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS))
+    gone, con = 0, db()
+    try:
+        rows = con.execute("""SELECT e.id, e.status, e.clip, e.still FROM events e LEFT JOIN tickets t ON t.event_id = e.id
+                              WHERE e.clip IS NOT NULL AND ((e.status = 'rejected' AND e.reviewed_at < ?)
+                                                            OR (t.status = 'closed' AND t.closed_at < ?))""", (old, old)).fetchall()
+        for r in rows:
+            keep = r["still"] if r["status"] == "approved" else None
+            names = [r["clip"]] if keep else [r["clip"], r["still"]]
+            try:
+                with con:  # the row forgets its files only once they are gone, so a failure here is tried again next time
+                    # only if nobody undid the decision meanwhile
+                    if con.execute("UPDATE events SET clip = NULL, still = ? WHERE id = ? AND status = ?", (keep, r["id"], r["status"])).rowcount:
+                        for name in names:
+                            (CLIPS / name).unlink(missing_ok=True)
+                        gone += len(names)
+            except OSError as e:  # Windows: a clip that is being played cannot be deleted
+                log.warning("could not delete old media of event %s: %s", r["id"], e)
+    finally:
+        con.close()
+    return gone
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_):
+    async def daily():
+        while True:
+            try:
+                n = await asyncio.to_thread(purge)
+                if n:
+                    log.warning("deleted %d media files older than %g days", n, KEEP_DAYS)
+            except Exception:
+                log.exception("deleting old media failed; trying again tomorrow")
+            await asyncio.sleep(86400)
+    task = asyncio.create_task(daily())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="FlyTrap", lifespan=lifespan)
 app.add_middleware(BodyLimit)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["*"], allow_headers=["*"])
@@ -203,6 +262,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http
 
 @app.get("/api/health")
 def health():
+    query("SELECT 1")  # a 500 here means the database cannot be opened
     return {"ok": True}
 
 
@@ -331,6 +391,9 @@ def review(eid: str, status: str, who: str, reason: Optional[str], note: str, ti
     return ts
 
 
+_negatives = threading.Lock()  # held over the decision and its line in hard_negatives.jsonl, so that the two agree
+
+
 @app.post("/api/events/{eid}/approve", dependencies=[reviewer_auth])
 def approve(eid: str, body: ApproveSized):
     tid = uuid.uuid4().hex
@@ -340,13 +403,40 @@ def approve(eid: str, body: ApproveSized):
 
 @app.post("/api/events/{eid}/reject", dependencies=[reviewer_auth])
 def reject(eid: str, body: Reject):
-    ts = review(eid, "rejected", body.reviewer, body.reason, body.note)
-    r = get_row(eid)
-    line = {"event_id": eid, "camera_id": r["camera_id"], "onset_sec": r["onset_sec"], "clip": r["clip"],
-            "reason": body.reason, "at": ts}
-    with open(DB.parent / "hard_negatives.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps(line) + "\n")
+    with _negatives:
+        ts = review(eid, "rejected", body.reviewer, body.reason, body.note)
+        r = get_row(eid)
+        line = {"event_id": eid, "camera_id": r["camera_id"], "onset_sec": r["onset_sec"], "clip": r["clip"],
+                "reason": body.reason, "at": ts}
+        with open(DB.parent / "hard_negatives.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps(line) + "\n")
     return event_out(r)
+
+
+@app.post("/api/events/{eid}/undo", dependencies=[reviewer_auth])
+def undo(eid: str, body: Approve):
+    """Put a decision made by mistake back in the queue. Not once the pile is cleaned up or the clip is deleted.
+    A size the reviewer corrected stays corrected."""
+    was, con = get_row(eid)["status"], db()
+    f = DB.parent / "hard_negatives.jsonl"
+    try:
+        with _negatives, con:
+            n = con.execute("UPDATE events SET status = 'pending', reviewed_at = NULL WHERE id = ? AND status = ? "
+                            "AND status != 'pending' AND clip IS NOT NULL AND NOT EXISTS "
+                            "(SELECT 1 FROM tickets WHERE event_id = events.id AND status = 'closed')", (eid, was)).rowcount
+            if not n:
+                raise HTTPException(409, "nothing to undo, or too late")
+            con.execute("DELETE FROM tickets WHERE event_id = ?", (eid,))
+            con.execute("INSERT INTO audit_log (who, what, event_id, reason, note, at) VALUES (?,'undone',?,?,?,?)",
+                        (body.reviewer, eid, f"was {was}", body.note, now()))
+            if was == "rejected" and f.exists():  # if this fails, the undo is rolled back too
+                kept = [x for x in f.read_text(encoding="utf-8").splitlines() if f'"event_id": "{eid}"' not in x]
+                tmp = f.with_suffix(".tmp")
+                tmp.write_text("".join(x + "\n" for x in kept), encoding="utf-8")
+                os.replace(tmp, f)
+    finally:
+        con.close()
+    return event_out(get_row(eid))
 
 
 @app.get("/api/tickets", dependencies=[reviewer_auth])
@@ -355,6 +445,26 @@ def list_tickets(status: Optional[Literal["open", "closed"]] = None):
     if status:
         sql, args = sql + " WHERE t.status = ?", (status,)
     return sorted((ticket_out(r) for r in query(sql, args)), key=lambda t: -t["priority"])
+
+
+CSV_COLUMNS = ["id", "status", "camera_name", "lat", "lon", "waste_type", "destination", "size_estimate", "onset_ts", "created_at",
+               "approved_by", "closed_at", "closed_by", "weight_kg", "recovered_kg", "earlier_dumps", "dumped_again", "clean_days"]
+
+
+@app.get("/api/tickets.csv", dependencies=[reviewer_auth])
+def tickets_csv():
+    """Every ticket as a spreadsheet, for the city's own work-order system or report."""
+    who = {(r["event_id"], r["what"]): r["who"] for r in query("SELECT event_id, what, who FROM audit_log ORDER BY id")}
+    out = io.StringIO()
+    w = csv.DictWriter(out, CSV_COLUMNS, extrasaction="ignore")
+    w.writeheader()
+    for r in query(TICKET_SQL + " ORDER BY t.created_at"):
+        t = ticket_out(r)
+        t |= {"approved_by": who.get((t["event_id"], "approved")), "closed_by": who.get((t["event_id"], "ticket_closed"))}
+        # a typed name such as "=cmd()" must stay text when the file is opened in Excel
+        w.writerow({k: "'" + v if isinstance(v, str) and v[:1] in "=+-@\t\r" and v else v for k, v in t.items()})
+    return Response("\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8",  # BOM: Excel reads it as UTF-8
+                    headers={"Content-Disposition": 'attachment; filename="flytrap-tickets.csv"'})
 
 
 @app.post("/api/tickets/{tid}/close", dependencies=[reviewer_auth])
@@ -387,6 +497,23 @@ def close_ticket(tid: str, after: UploadFile = File(...), weight_kg: float = For
     return ticket_out(query(TICKET_SQL + " WHERE t.id = ?", (tid,))[0])
 
 
+@app.post("/api/cameras/{camera_id}/heartbeat", dependencies=[worker_auth])
+def heartbeat(camera_id: str = ApiPath(max_length=64)):
+    """Sent by a live worker after each window it has checked, so a dead camera or worker shows in the console."""
+    con = db()
+    with con:
+        con.execute("INSERT OR REPLACE INTO cameras VALUES (?, ?)", (camera_id, now()))
+    con.close()
+    return {"ok": True}
+
+
+def silent_cameras() -> list[dict]:
+    """Cameras that were being watched and no longer are. Taking one out of cameras.json retires it."""
+    limit = iso(datetime.now(timezone.utc) - SILENT_AFTER)
+    return [{"camera_id": r["camera_id"], "name": cam(r["camera_id"])["name"], "last_seen_ts": r["seen_at"]}
+            for r in query("SELECT * FROM cameras WHERE seen_at < ? ORDER BY seen_at", (limit,)) if r["camera_id"] in CAMERAS]
+
+
 @app.get("/api/hotspots", dependencies=[reviewer_auth])
 def hotspots():
     stats = {r["camera_id"]: r for r in query(
@@ -416,7 +543,8 @@ def stats():
             "kg_removed": round(sum(r["weight_kg"] or 0 for r in done), 1),
             "kg_recovered": round(sum(r["recovered_kg"] or 0 for r in done), 1),
             "cleanups": len(done), "still_clean": sum(r["next_dump"] is None for r in done),
-            "median_hours_dump_to_clean": round(statistics.median(clean), 2) if clean else None}
+            "median_hours_dump_to_clean": round(statistics.median(clean), 2) if clean else None,
+            "silent_cameras": silent_cameras()}
 
 
 @app.get("/clips/{name}", dependencies=[Depends(media_auth)])

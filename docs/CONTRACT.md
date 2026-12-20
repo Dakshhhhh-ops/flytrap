@@ -97,24 +97,27 @@ Cameras live in `api/cameras.json`, which the API loads at startup:
 | `GET /api/health` | | `{"ok": true}` |
 | `POST /api/login` | | `{"ok": true}`; sets a cookie that lets the browser load clips |
 | `POST /api/events` | as above | creates an event with status `pending` |
-| `GET /api/events?status=pending\|approved\|rejected` | | list of `{id, camera_id, camera_name, lat, lon, onset_ts, dump_type, confidence, size_estimate, source, status, clip_url, still_url, created_at, reviewed_at}` |
+| `GET /api/events?status=pending\|approved\|rejected` | | list of `{id, camera_id, camera_name, lat, lon, onset_ts, dump_type, confidence, size_estimate, source, status, clip_url, still_url, created_at, reviewed_at}`; `clip_url` and `still_url` are null once the files are deleted |
 | `GET /api/events/{id}` | | one event |
 | `POST /api/events/{id}/approve` | `{"reviewer": "name", "note": "...", "size": "small\|medium\|large"}` (`size` optional: corrects the estimate; also optional `waste_type`: `mixed` (default), `mattress`, `furniture`, `e-waste`, `cardboard` or `construction`) | status `approved`, creates a ticket, returns the ticket |
 | `POST /api/events/{id}/reject` | `{"reviewer": "name", "reason": "not_dumping\|duplicate\|other", "note": "..."}` | status `rejected`; the event id is appended to `hard_negatives.jsonl` |
+| `POST /api/events/{id}/undo` | `{"reviewer": "name", "note": "..."}` | back to `pending`; the ticket or hard-negative line is removed. 409 if the event is pending, its ticket is closed or its clip is deleted |
 | `GET /api/tickets?status=open\|closed` | | list of `{id, event_id, camera_id, camera_name, lat, lon, size_estimate, waste_type, destination, still_url, after_url, weight_kg, recovered_kg, status, onset_ts, created_at, closed_at, priority, keep_dry, earlier_dumps, dumped_again, clean_days}` |
 | `POST /api/tickets/{id}/close` | multipart: `after` (JPEG), `weight_kg`, `recovered_kg`, `reviewer`, optional `note` | status `closed`; `recovered_kg` is the part recycled or reused |
+| `GET /api/tickets.csv` | | all tickets as a spreadsheet file, with who approved and who closed |
+| `POST /api/cameras/{id}/heartbeat` | | worker token; records that the camera is being watched |
 | `GET /api/hotspots` | | per camera: `{camera_id, name, lat, lon, approved_count, open_tickets, last_event_ts}` |
-| `GET /api/stats` | | `{pending, approved, rejected, open_tickets, median_minutes_dump_to_ticket, kg_removed, kg_recovered, median_hours_dump_to_clean, cleanups, still_clean}` |
+| `GET /api/stats` | | `{pending, approved, rejected, open_tickets, median_minutes_dump_to_ticket, kg_removed, kg_recovered, median_hours_dump_to_clean, cleanups, still_clean, silent_cameras}`; `silent_cameras` lists cameras that reported before but not in the last 5 minutes |
 | `GET /clips/{file}` | | serves stored media |
 | `GET /` | | serves the web build from `api/static/` |
 
-Access: with `FLYTRAP_REVIEWER_TOKEN` set, every route except `/api/health`, `POST /api/events` and the web build needs `Authorization: Bearer <token>`; `/clips` also accepts the login cookie. `POST /api/events` needs `FLYTRAP_WORKER_TOKEN` in the same way.
+Access: with `FLYTRAP_REVIEWER_TOKEN` set, every route except `/api/health`, `POST /api/events`, the heartbeat and the web build needs `Authorization: Bearer <token>`; `/clips` also accepts the login cookie. `POST /api/events` and the heartbeat need `FLYTRAP_WORKER_TOKEN` in the same way.
 
 Rules:
 - Ticket `priority` = (age_hours + 2) × size weight, with small=1, medium=2, large=3, doubled for mattresses and cardboard (`keep_dry`), because recyclers can refuse them wet. Higher priority is picked up first.
 - `earlier_dumps` counts approved dumps at the same camera in the 90 days before this one. After a cleanup, `dumped_again` says whether another approved dump followed, and `clean_days` how long the spot stayed clean (until that dump, or until now). `still_clean` in the stats counts closed tickets with no dump since.
 - `median_minutes_dump_to_ticket` is the median of (ticket created_at − event onset_ts) over approved events.
-- Every approve and reject is written to an `audit_log` table: who, what, when, reason.
+- Every approve, reject and undo is written to an `audit_log` table: who, what, when, reason.
 
 ## Web (review console)
 
