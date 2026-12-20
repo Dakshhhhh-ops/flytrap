@@ -39,7 +39,7 @@ A city would compare these with its own numbers for the same corners before FlyT
 1. **Detect.** The worker reads a video file or an RTSP stream and answers two questions: was something dumped, and at what second.
 2. **Blur.** It cuts 20 seconds around the dump and blurs people, vehicles and anything else that moves, in memory, before anything is saved.
 3. **Decide.** A reviewer watches the clip and approves or rejects it, corrects the size and picks the waste type. Rejected clips are kept as examples for retraining.
-4. **Collect.** Approving makes a ticket with a photo, a map pin and a destination: recycle, reuse or landfill. Older and bigger piles come first, and mattresses and cardboard count double, because they are worth collecting dry.
+4. **Collect.** Approving makes a ticket with a photo, a map pin and a destination: recycle, reuse or landfill. Older and bigger piles come first, and mattresses, cardboard, paper and wood count double, because they are worth collecting dry. Tickets check the real forecast, so recyclables get picked up before the rain: each ticket reads the next 24 hours at its spot from [Open-Meteo](https://open-meteo.com/). If an hour has a 60% chance and 1 mm or more, it shows "Rain likely from HH:MM" and a dry recyclable goes to the top of the list. At 30% to 60% it shows "Rain possible" and moves up one level. Cardboard and paper also get a note when the wind reaches 30 km/h. If the forecast cannot be loaded, the ticket shows nothing about the weather.
 5. **Prove.** A ticket closes only with an after photo, the weight and the recycled share.
 6. **Stay clean.** A spot dumped on again within 90 days is marked as a repeat, and each cleanup shows how long it has lasted. Next to it stands how often spots with the same history were reported again in those 12 cities. Models trained on the other countries only tied with counting past reports in every country we tested, so the console uses the count.
 
@@ -48,6 +48,21 @@ Waste that no camera saw can be reported from a photo and goes through the same 
 ![Review queue: a blurred clip with size, waste type, approve and reject](docs/img/queue.png)
 
 The detection method is not ours. It follows the action branch of [watch-the-act-iwdd](https://github.com/angadbajwa23/watch-the-act-iwdd) by Kale and Bajwa, whose full system scores higher than our version. Our work is the final alarm check and everything after it: the blurred clip, the human decision, the ticket and the proof.
+
+## What's new
+
+| | Council enforcement CCTV | Report-a-pile apps (311, FixMyStreet) | [DumpSpot](https://github.com/gauripod/dumpspot.info) | FlyTrap |
+|---|---|---|---|---|
+| Goal | Identify and fine the dumper | Log a complaint with the council | A public map of hazards, to put pressure on civic bodies | Get the pile collected while it can be recycled, then keep the spot clean |
+| Finds a dump nobody reported | Only if someone reviews the footage | No | No | Yes: the camera flags it within a minute |
+| Where it works | Camera spots | Anywhere a person goes | Anywhere a person goes | Camera spots, plus photo reports from people |
+| People in the picture | Kept, to identify them | In residents' photos | Photos warned or removed when a face is found | Blurred before anything is saved; nobody is identified |
+| Who decides | An enforcement officer | Council staff | Nobody: reports go straight on the map | A person approves every ticket |
+| Proof of cleanup | No | Usually a status change | Not described | An after photo, the weight and the recycled share, or the ticket stays open |
+| Weather | No | No | A 7-day rain layer on the map | Each ticket checks the forecast, and recyclables move up before rain |
+| Spots that fill up again | No | Not used | A heat map of reports | Repeat flag, with the odds from 1,390,040 reports in 14 countries |
+
+FlyTrap does not replace reporting: cameras only see their own corners. It works next to it, on the same ticket list.
 
 ## How a city would use it
 

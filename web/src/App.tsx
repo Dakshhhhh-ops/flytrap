@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import { LIGHT, weatherAt, weatherText, worklist, type Weather } from './rain'
 import { ago, api, byPriority, cleanPhoto, days, DEMO, duration, Locked, newestFirst, priorityLevel, refillOdds, WASTE, type Event, type RejectReason, type Size, type Stats, type Ticket, type Waste } from './api'
 import MapView from './MapView'
 
@@ -285,6 +286,7 @@ function Tickets({ toast, reviewer, onChange, reload }: { reload: number; toast:
   const [tickets, setTickets] = useState<Ticket[] | null>(null)
   const [err, setErr] = useState(false)
   const [closing, setClosing] = useState<string | null>(null)
+  const [weather, setWeather] = useState<Record<string, Weather>>({})
 
   const load = useCallback(() => api.tickets().then((t) => { setTickets(t); setErr(false) }, () => setErr(true)), [])
   useEffect(() => {
@@ -293,9 +295,21 @@ function Tickets({ toast, reviewer, onChange, reload }: { reload: number; toast:
     return () => clearInterval(t)
   }, [load, reload])
 
+  // rain clock: the forecast at each open ticket's spot (cached per spot); a failed forecast shows nothing
+  useEffect(() => {
+    for (const t of tickets ?? []) {
+      if (t.status !== 'open' || t.lat == null || t.lon == null) continue
+      weatherAt(t.lat, t.lon).then((w) => setWeather((m) => {
+        if (JSON.stringify(m[t.id]) === JSON.stringify(w ?? undefined)) return m
+        const { [t.id]: _, ...rest } = m
+        return w ? { ...rest, [t.id]: w } : rest
+      }))
+    }
+  }, [tickets])
+
   if (tickets === null) return <p className="empty">{err ? 'Could not load tickets.' : 'Loading…'}</p>
   if (tickets.length === 0) return <p className="empty">No tickets yet. Approve a clip in the review queue to create one.</p>
-  const open = tickets.filter((t) => t.status === 'open').sort(byPriority)
+  const open = tickets.filter((t) => t.status === 'open').sort(byPriority).sort(worklist(weather, (p) => ['high', 'medium', 'low'].indexOf(priorityLevel(p))))
   const done = tickets.filter((t) => t.status === 'closed').sort((a, b) => b.closed_at!.localeCompare(a.closed_at!))
   const download = async () => {
     const url = URL.createObjectURL(await api.ticketsCsv())
@@ -307,7 +321,7 @@ function Tickets({ toast, reviewer, onChange, reload }: { reload: number; toast:
       {!DEMO && <button className="secondary export" onClick={() => download().catch((e) => toast(`Could not export: ${(e as Error).message}`))}>Export all as CSV</button>}
       {open.length === 0 ? <p>No open tickets.</p> : (
         <table className="tickets">
-          <caption>Open cleanup tickets, highest priority first</caption>
+          <caption>Open cleanup tickets: recyclables with rain likely first, then highest priority</caption>
           <thead><tr><th scope="col">Pile</th><th scope="col">Camera</th><th scope="col">Size</th><th scope="col">Waste</th><th scope="col">Priority</th><th scope="col">Created</th><th scope="col"><span className="sr">Action</span></th></tr></thead>
           <tbody>
             {open.map((t) => (
@@ -316,7 +330,9 @@ function Tickets({ toast, reviewer, onChange, reload }: { reload: number; toast:
                   <td><img src={t.still_url} alt={`Blurred still of dumped waste at ${t.camera_name}`} /></td>
                   <td>{t.camera_name}{t.earlier_dumps > 0 && <span className="note">Repeat spot: {t.earlier_dumps + 1} dumps in 90 days. {refillOdds(t.earlier_dumps)}</span>}</td>
                   <td data-label="Size">{t.size_estimate}</td>
-                  <td data-label="Waste">{t.waste_type} → <strong>{t.destination}</strong>{t.keep_dry && <span className="note dry">Collect before rain: recyclers can refuse it wet</span>}</td>
+                  <td data-label="Waste">{t.waste_type} → <strong>{t.destination}</strong>{t.keep_dry && <span className="note dry">Collect before rain: recyclers can refuse it wet</span>}
+                    {weather[t.id] && <span className={`note weather w-${weather[t.id].level}`}><span className="dot" aria-hidden="true" />{weatherText(weather[t.id])}{t.keep_dry && weather[t.id].level === 'likely' && ': moved to the top'}{t.keep_dry && weather[t.id].level === 'possible' && priorityLevel(t.priority) !== 'high' && ': moved up one level'}</span>}
+                    {weather[t.id]?.wind && LIGHT.includes(t.waste_type) && <span className="note weather w-possible"><span className="dot" aria-hidden="true" />Wind up to {weather[t.id].wind!.kmh} km/h from {weather[t.id].wind!.time}: light waste can blow away</span>}</td>
                   <td data-label="Priority"><span className={`badge ${priorityLevel(t.priority)}`}>{priorityLevel(t.priority)}</span> {t.priority.toFixed(1)}</td>
                   <td data-label="Created" title={fmtTime(t.created_at)}>{ago(t.created_at)}</td>
                   <td><button className="secondary" aria-expanded={closing === t.id} disabled={!reviewer} title={reviewer ? undefined : 'Enter your name in the review queue first'} onClick={() => setClosing(closing === t.id ? null : t.id)}>Mark cleaned up</button></td>

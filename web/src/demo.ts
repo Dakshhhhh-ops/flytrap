@@ -5,7 +5,7 @@ import { byPriority, type Event, type Hotspot, type Size, type Stats, type Ticke
 const HOUR = 3_600_000
 const WEIGHT: Record<Size, number> = { small: 1, medium: 2, large: 3 }
 const DESTINATION: Record<Waste, Ticket['destination']> = {
-  mattress: 'recycle', 'e-waste': 'recycle', cardboard: 'recycle', construction: 'recycle', furniture: 'reuse', mixed: 'landfill',
+  mattress: 'recycle', 'e-waste': 'recycle', cardboard: 'recycle', paper: 'recycle', wood: 'recycle', construction: 'recycle', furniture: 'reuse', mixed: 'landfill',
 }
 const ago = (h: number) => new Date(Date.now() - h * HOUR).toISOString()
 const hours = (from: string, to = new Date().toISOString()) => Math.max(0, (Date.parse(to) - Date.parse(from)) / HOUR)
@@ -38,7 +38,7 @@ const rows: Row[] = [
 
 const ticket = (r: Row): Ticket => {
   const t = r.ticket!
-  const dry = t.waste === 'mattress' || t.waste === 'cardboard'
+  const dry = (['mattress', 'cardboard', 'paper', 'wood'] as Waste[]).includes(t.waste) // KEEP_DRY in api/main.py
   return {
     id: r.id, event_id: r.id, camera_id: r.camera_id, camera_name: r.camera_name, lat: r.lat, lon: r.lon, size_estimate: r.size_estimate,
     still_url: r.still_url!, status: t.closed ? 'closed' : 'open', created_at: t.created, closed_at: t.closed ?? null, onset_ts: r.onset_ts,

@@ -37,12 +37,12 @@ log = logging.getLogger("flytrap")
 SIZE_WEIGHT = {"small": 1, "medium": 2, "large": 3}
 HEAD_START = 2  # hours added to every age, so that size already counts for a dump that just happened
 # where each kind of waste should go; what really happened is recorded as recovered_kg when the ticket is closed
-DESTINATION = {"mattress": "recycle", "e-waste": "recycle", "cardboard": "recycle", "construction": "recycle",
-               "furniture": "reuse", "mixed": "landfill"}
-KEEP_DRY = {"mattress", "cardboard"}  # recyclable only while dry, so these go first
+DESTINATION = {"mattress": "recycle", "e-waste": "recycle", "cardboard": "recycle", "paper": "recycle", "wood": "recycle",
+               "construction": "recycle", "furniture": "reuse", "mixed": "landfill"}
+KEEP_DRY = {"mattress", "cardboard", "paper", "wood"}  # recyclable only while dry, so these go first
 DRY_WEIGHT = 2  # a choice, not fitted: a dry mattress outranks a same-size pile of twice its age
 REPEAT_DAYS = 90  # a dump this soon after another at the same spot counts as a repeat
-WasteType = Literal["mattress", "e-waste", "cardboard", "construction", "furniture", "mixed"]
+WasteType = Literal["mattress", "e-waste", "cardboard", "paper", "wood", "construction", "furniture", "mixed"]
 CAMERAS = {c["camera_id"]: c for c in json.loads((API_DIR / "cameras.json").read_text())}
 
 SCHEMA = """

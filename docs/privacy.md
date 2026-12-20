@@ -60,4 +60,5 @@ The city's own records-retention and surveillance-technology rules take preceden
 - No licence plate reading.
 - No face recognition or face matching.
 - No tracking of a person across cameras. ByteTrack identities exist only inside one video's feature extraction and are reduced to counts.
+- No personal data to the weather service. To show the rain clock, the reviewer's browser sends each open ticket's camera coordinates, rounded to the camera's position and nothing else, to Open-Meteo.
 - No sharing with enforcement. Exporting clips for citations would need a separate policy decision and is out of scope.

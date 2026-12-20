@@ -90,6 +90,11 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 }
 .note { display: block; margin-top: .25rem; font-size: .85rem; font-weight: 600; color: var(--accent-dark); }
 .note.dry { color: var(--focus); }
+.note.weather { color: #334155; }
+.note.weather .dot { display: inline-block; width: .7em; height: .7em; border-radius: 50%; margin-right: .35em; vertical-align: -.05em; }
+.note.w-likely { color: #991b1b; } .note.w-likely .dot { background: #dc2626; }
+.note.w-possible .dot { background: #ca8a04; }
+.note.w-dry .dot { background: #16a34a; }
 .demo { margin: 0; padding: .5rem 1.5rem; background: #fef3c7; border-bottom: 1px solid #d97706; font-weight: 600; }
 .demo a { color: var(--accent-dark); }
 @media (hover: none) { .keys { display: none; } }

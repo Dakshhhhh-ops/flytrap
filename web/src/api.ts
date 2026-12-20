@@ -1,6 +1,6 @@
 // Typed client for the FlyTrap API (docs/CONTRACT.md, API section).
 export type Size = 'small' | 'medium' | 'large'
-export const WASTE = ['mixed', 'mattress', 'furniture', 'e-waste', 'cardboard', 'construction'] as const
+export const WASTE = ['mixed', 'mattress', 'furniture', 'e-waste', 'cardboard', 'paper', 'wood', 'construction'] as const
 export type Waste = typeof WASTE[number]
 export type RejectReason = 'not_dumping' | 'duplicate' | 'other'
 
