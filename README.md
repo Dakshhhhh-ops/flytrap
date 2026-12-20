@@ -64,6 +64,16 @@ The detection method is not ours. It follows the action branch of [watch-the-act
 
 FlyTrap does not replace reporting: cameras only see their own corners. It works next to it, on the same ticket list.
 
+## Impact
+
+Full details, sources and caveats: [docs/impact.md](docs/impact.md).
+
+- **A few cameras go a long way, measured in 13 cities:** cameras on the top 1% of spots, ranked by past reports, would have seen 1.5% to 10.5% of the next 90 days' reports, 4 to 17 times more than the same number of random spots. That is a small slice, so FlyTrap adds to public reporting rather than replacing it.
+- **India, at ward level:** in Bengaluru, the 10% of wards with the most dumping complaints received 52% of the next 90 days' complaints (192,517 BBMP complaints, 2020 to 2026). Wards are coarse, so this is labelled ward level.
+- **What is lost:** Oakland spent nearly $12 million on cleanup in 2024-25. Paris collects 110,000 to 120,000 tonnes of bulky items a year, about 320 tonnes a day from its pavements (Ville de Paris). Dry cardboard sells for about ₹7.65 a kilo in India (20 December 2026); mills may reject wet paper bales.
+- **Who gains:** crews get exact jobs instead of vague complaints, waste pickers and scrap dealers get cardboard and paper before the rain ruins them, and residents get their corner back sooner.
+- **Not measured yet:** kilos recovered by FlyTrap, and the value rain takes. The pilot weighs both.
+
 ## How a city would use it
 
 - **Who:** the sanitation team that already handles dumping reports. One person reviews clips, and crews work from the ticket list on a phone.
