@@ -130,6 +130,15 @@ export function duration(from: string, to: string): string {
   return h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} days`
 }
 
+// Share of cleaned addresses reported again within 90 days, by days with a report in the 90 days before (6 = 6 or more).
+// New York and San Francisco public reports, from docs/refill-risk.json: not FlyTrap's own results.
+export const REFILL = { new_york: [14, 38, 58, 65, 75, 88], san_francisco: [25, 48, 65, 76, 86, 95] }
+
+export function refillOdds(earlierDumps: number): string {
+  const i = Math.min(earlierDumps, 5)
+  return `Public reports: spots like this came back within 90 days ${REFILL.new_york[i]}% of the time in New York, ${REFILL.san_francisco[i]}% in San Francisco`
+}
+
 /** Shrinks a phone photo and re-encodes it as JPEG, which also drops its GPS position and other metadata. */
 export async function cleanPhoto(file: File, max = 1280): Promise<Blob> {
   const img = await createImageBitmap(file)

@@ -39,7 +39,7 @@ A city would compare these with its own numbers for the same corners before FlyT
 3. **Decide.** A reviewer watches the clip and approves or rejects it, corrects the size and picks the waste type. Rejected clips are kept as examples for retraining.
 4. **Collect.** Approving makes a ticket with a photo, a map pin and a destination: recycle, reuse or landfill. Older and bigger piles come first, and mattresses and cardboard count double, because they are worth collecting dry.
 5. **Prove.** A ticket closes only with an after photo, the weight and the recycled share.
-6. **Stay clean.** A spot dumped on again within 90 days is marked as a repeat, and each cleanup shows how long it has lasted.
+6. **Stay clean.** A spot dumped on again within 90 days is marked as a repeat, and each cleanup shows how long it has lasted. Next to it stands how often spots with the same history filled up again in two US cities. We trained models to predict this and they only tied with counting past reports, so the console uses the count ([test](docs/refill-risk.md)).
 
 Waste that no camera saw can be reported from a photo and goes through the same steps.
 

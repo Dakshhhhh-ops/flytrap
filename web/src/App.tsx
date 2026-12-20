@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { ago, api, byPriority, cleanPhoto, days, DEMO, duration, Locked, newestFirst, priorityLevel, WASTE, type Event, type RejectReason, type Size, type Stats, type Ticket, type Waste } from './api'
+import { ago, api, byPriority, cleanPhoto, days, DEMO, duration, Locked, newestFirst, priorityLevel, refillOdds, WASTE, type Event, type RejectReason, type Size, type Stats, type Ticket, type Waste } from './api'
 import MapView from './MapView'
 
 type Tab = 'queue' | 'map' | 'tickets'
@@ -314,7 +314,7 @@ function Tickets({ toast, reviewer, onChange, reload }: { reload: number; toast:
               <Fragment key={t.id}>
                 <tr>
                   <td><img src={t.still_url} alt={`Blurred still of dumped waste at ${t.camera_name}`} /></td>
-                  <td>{t.camera_name}{t.earlier_dumps > 0 && <span className="note">Repeat spot: {t.earlier_dumps + 1} dumps in 90 days</span>}</td>
+                  <td>{t.camera_name}{t.earlier_dumps > 0 && <span className="note">Repeat spot: {t.earlier_dumps + 1} dumps in 90 days. {refillOdds(t.earlier_dumps)}</span>}</td>
                   <td data-label="Size">{t.size_estimate}</td>
                   <td data-label="Waste">{t.waste_type} → <strong>{t.destination}</strong>{t.keep_dry && <span className="note dry">Collect before rain: recyclers can refuse it wet</span>}</td>
                   <td data-label="Priority"><span className={`badge ${priorityLevel(t.priority)}`}>{priorityLevel(t.priority)}</span> {t.priority.toFixed(1)}</td>
@@ -352,7 +352,7 @@ function Tickets({ toast, reviewer, onChange, reload }: { reload: number; toast:
                 <td data-label="Recycled or reused">{t.recovered_kg == null ? '–' : `${t.recovered_kg} kg`}</td>
                 <td data-label="Dump to clean">{duration(t.onset_ts, t.closed_at!)}</td>
                 <td data-label="Ticket to clean">{duration(t.created_at, t.closed_at!)}</td>
-                <td data-label="Since cleanup">{t.dumped_again ? <strong>Dumped again after {days(t.clean_days!)}</strong> : `No new dump for ${days(t.clean_days!)}`}</td>
+                <td data-label="Since cleanup">{t.dumped_again ? <strong>Dumped again after {days(t.clean_days!)}</strong> : <>No new dump for {days(t.clean_days!)}{t.clean_days! < 90 && <span className="note">{refillOdds(t.earlier_dumps)}</span>}</>}</td>
               </tr>
             ))}
           </tbody>

@@ -1,0 +1,120 @@
+{
+ "train_cleanups": {
+  "new_york": 7802,
+  "san_francisco": 41500
+ },
+ "by_days_with_a_report": {
+  "new_york": {
+   "1": {
+    "cleanups": 7571,
+    "reported_again": 0.136
+   },
+   "2": {
+    "cleanups": 1245,
+    "reported_again": 0.375
+   },
+   "3": {
+    "cleanups": 439,
+    "reported_again": 0.581
+   },
+   "4": {
+    "cleanups": 227,
+    "reported_again": 0.652
+   },
+   "5": {
+    "cleanups": 96,
+    "reported_again": 0.75
+   },
+   "6": {
+    "cleanups": 224,
+    "reported_again": 0.884
+   }
+  },
+  "san_francisco": {
+   "1": {
+    "cleanups": 35139,
+    "reported_again": 0.252
+   },
+   "2": {
+    "cleanups": 11708,
+    "reported_again": 0.476
+   },
+   "3": {
+    "cleanups": 5263,
+    "reported_again": 0.646
+   },
+   "4": {
+    "cleanups": 2860,
+    "reported_again": 0.76
+   },
+   "5": {
+    "cleanups": 1690,
+    "reported_again": 0.855
+   },
+   "6": {
+    "cleanups": 4737,
+    "reported_again": 0.953
+   }
+  }
+ },
+ "auc": [
+  {
+   "tested_in": "new_york",
+   "method": "count past report days",
+   "auc": 0.704
+  },
+  {
+   "tested_in": "new_york",
+   "method": "logistic regression",
+   "trained_in": "new_york",
+   "auc": 0.704
+  },
+  {
+   "tested_in": "new_york",
+   "method": "gradient boosting",
+   "trained_in": "new_york",
+   "auc": 0.703
+  },
+  {
+   "tested_in": "new_york",
+   "method": "logistic regression",
+   "trained_in": "san_francisco",
+   "auc": 0.705
+  },
+  {
+   "tested_in": "new_york",
+   "method": "gradient boosting",
+   "trained_in": "san_francisco",
+   "auc": 0.704
+  },
+  {
+   "tested_in": "san_francisco",
+   "method": "count past report days",
+   "auc": 0.738
+  },
+  {
+   "tested_in": "san_francisco",
+   "method": "logistic regression",
+   "trained_in": "new_york",
+   "auc": 0.739
+  },
+  {
+   "tested_in": "san_francisco",
+   "method": "gradient boosting",
+   "trained_in": "new_york",
+   "auc": 0.737
+  },
+  {
+   "tested_in": "san_francisco",
+   "method": "logistic regression",
+   "trained_in": "san_francisco",
+   "auc": 0.739
+  },
+  {
+   "tested_in": "san_francisco",
+   "method": "gradient boosting",
+   "trained_in": "san_francisco",
+   "auc": 0.739
+  }
+ ]
+}
