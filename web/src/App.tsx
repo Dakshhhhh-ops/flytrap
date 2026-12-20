@@ -98,7 +98,7 @@ export default function App() {
         )}
       </header>
 
-      {DEMO && <p className="demo">Demo with drawn scenes, not real footage or detections. Your clicks stay in this tab; reload to start over. <a href="https://github.com/Dakshhhhh-ops/flytrap">Code and results</a></p>}
+      {DEMO && <p className="demo">Try it: approve a clip, open Tickets, then mark it cleaned up. These are drawn scenes, not real footage or detections. Your clicks stay in this tab; reload to start over. <a href="https://github.com/Dakshhhhh-ops/flytrap">Code and results</a></p>}
       <StatsBar stats={stats} />
       {down && <p className="banner" role="alert">API unreachable. Retrying every 5 seconds.</p>}
 
