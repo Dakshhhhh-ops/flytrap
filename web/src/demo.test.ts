@@ -16,5 +16,5 @@ test('the demo follows one event from the queue to a closed ticket', () => {
   f.set('recovered_kg', '9')
   expect((answer(`/api/tickets/${t.id}/close`, f) as Ticket).after_url).toContain('after.jpg')
   const s = answer('/api/stats') as Stats
-  expect([s.kg_removed, s.kg_recovered, s.cleanups, s.pending]).toEqual([12, 9, 1, 2])
+  expect([s.kg_removed, s.kg_recovered, s.cleanups, s.pending]).toEqual([12, 9, 1, 4])
 })

@@ -4,7 +4,7 @@ There are two ways to show the review console. Neither runs the detector, which 
 
 ## Live demo, no server
 
-https://dakshhhhh-ops.github.io/flytrap/ is built by `npm run build:demo` and published by GitHub Actions on every push to `main`. `web/src/demo.ts` answers in place of the API with the drawn events in `demo/events/`. Nothing is uploaded or stored, and every reload starts fresh.
+https://dakshhhhh-ops.github.io/flytrap/ is built by `npm run build:demo` and published by GitHub Actions on every push to `main`. `web/src/demo.ts` answers in place of the API with the drawn events and example photos in `demo/events/`. Nothing is uploaded or stored, and every reload starts fresh.
 
 ## Full console and API, with Docker
 

@@ -119,7 +119,7 @@ export default function App() {
         )}
       </header>
 
-      {DEMO && <p className="demo">Try it: approve a clip, open Tickets, then mark it cleaned up. These are drawn scenes, not real footage or detections. Your clicks stay in this tab; reload to start over. <a href="https://github.com/Dakshhhhh-ops/flytrap">Code and results</a></p>}
+      {DEMO && <p className="demo">Try it: approve a clip, open Tickets, then mark it cleaned up. The clips are drawn scenes, not real detections. The photos are real but only examples: they were taken elsewhere and nobody reported them to FlyTrap (<a href="https://github.com/Dakshhhhh-ops/flytrap/blob/main/demo/PHOTOS.md">credits</a>). Your clicks stay in this tab; reload to start over. <a href="https://github.com/Dakshhhhh-ops/flytrap">Code and results</a></p>}
       <StatsBar stats={stats} />
       {down && <p className="banner" role="alert">API unreachable. Retrying every 5 seconds.</p>}
 
@@ -385,7 +385,7 @@ function CloseForm({ ticket, onSave }: { ticket: Ticket; onSave: (photo: Blob, k
     <form className="close" onSubmit={submit}>
       <p>Suggested destination for {ticket.waste_type} waste: <strong>{ticket.destination}</strong>. Keep people and number plates out of the photo, it is not blurred.</p>
       {ticket.earlier_dumps > 0 && <p>This spot was dumped on {ticket.earlier_dumps + 1} times in 90 days. Once it is clear, leave a sign or a free bulky-pickup notice, so that it does not refill.</p>}
-      {DEMO ? <p>Demo: a drawn photo of the cleared spot is used, nothing is uploaded.</p>
+      {DEMO ? <p>Demo: a stand-in picture is used, nothing is uploaded.</p>
         : <label>After photo <input type="file" accept="image/*" required onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} /></label>}
       <label>Weight removed (kg) <input type="number" min="0.1" max="20000" step="any" required value={kg} onChange={(e) => setKg(e.target.value)} /></label>
       <label>Of that, recycled or reused (kg) <input type="number" min="0" max={kg || undefined} step="any" required value={recovered} onChange={(e) => setRecovered(e.target.value)} /></label>

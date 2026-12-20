@@ -2,7 +2,7 @@
 
 **Cities point cameras at dumping spots to fine people. FlyTrap uses them to get the mattress picked up while it can still be recycled, then checks that the corner stays clean.**
 
-[**Try the live demo**](https://dakshhhhh-ops.github.io/flytrap/) (drawn scenes, nothing to install) · [Model card](docs/model-card.md) · [Privacy](docs/privacy.md)
+[**Try the live demo**](https://dakshhhhh-ops.github.io/flytrap/) (drawn clips and example photos, nothing to install) · [Model card](docs/model-card.md) · [Privacy](docs/privacy.md)
 
 ![Cleanup tickets: mattresses come first with a note to collect them before rain, and repeat dumping spots are marked](docs/img/tickets.png)
 
@@ -66,7 +66,7 @@ ml/      data loader, detector, baselines, camera-disjoint benchmark (bench.py)
 worker/  video -> alarm -> blurred clip and still -> POST /api/events
 api/     FastAPI + SQLite: events, review, tickets, hotspots, audit log; serves the web build and clips
 web/     React + Vite + TypeScript + MapLibre review console
-demo/    drawn demo events, used by the live page and `api.seed`
+demo/    drawn demo events for the live page and `api.seed`, and example photos for the live page ([credits](demo/PHOTOS.md))
 docs/    contract, architecture, privacy, data statement, model card, Oakland data
 ```
 

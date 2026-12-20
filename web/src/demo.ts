@@ -16,21 +16,24 @@ const median = (x: number[]) => {
 
 type Row = Event & { after: string; ticket?: { waste: Waste; created: string; closed?: string; kg?: number; recovered?: number; earlier: number } }
 
-const row = (i: number, cam: number, hoursAgo: number, size: Size, confidence: number, ticket?: Row['ticket']): Row => {
-  const c = cameras[cam], dir = `${import.meta.env.BASE_URL}events/synthetic${i}`
+// names starting with "photo" are real photos, shown as reports from a person; credits in demo/PHOTOS.md
+const row = (name: string, cam: number, hoursAgo: number, size: Size, confidence: number, ticket?: Row['ticket']): Row => {
+  const c = cameras[cam], dir = `${import.meta.env.BASE_URL}events/${name}`
   return {
-    id: `demo-${i}`, camera_id: c.camera_id, camera_name: c.name, lat: c.lat, lon: c.lon, onset_ts: ago(hoursAgo), dump_type: 'static',
-    confidence, source: 'file', size_estimate: size, status: ticket ? 'approved' : 'pending', clip_url: `${dir}/clip.mp4`,
+    id: `demo-${name}`, camera_id: c.camera_id, camera_name: c.name, lat: c.lat, lon: c.lon, onset_ts: ago(hoursAgo), dump_type: 'static',
+    confidence, source: name.startsWith('photo') ? 'manual' : 'file', size_estimate: size, status: ticket ? 'approved' : 'pending', clip_url: `${dir}/clip.mp4`,
     still_url: `${dir}/still.jpg`, after: `${dir}/after.jpg`, created_at: ago(hoursAgo), reviewed_at: ticket?.created ?? null, ticket,
   }
 }
 
 const rows: Row[] = [
-  row(0, 0, 1, 'small', 0.9),
-  row(1, 1, 4, 'medium', 0.8),
-  row(2, 2, 7, 'large', 0.7),
-  row(4, 0, 5, 'medium', 0.8, { waste: 'mattress', created: ago(4.8), earlier: 0 }),
-  row(3, 2, 9, 'medium', 0.8, { waste: 'mixed', created: ago(8.7), earlier: 2 }),
+  row('synthetic0', 0, 1, 'small', 0.9),
+  row('synthetic1', 1, 4, 'medium', 0.8),
+  row('synthetic2', 2, 7, 'large', 0.7),
+  row('photo-tv', 1, 0.5, 'small', 1),
+  row('photo-bulky', 1, 6, 'large', 1),
+  row('photo-mattress', 0, 5, 'medium', 1, { waste: 'mattress', created: ago(4.8), earlier: 0 }),
+  row('photo-litter', 2, 9, 'large', 1, { waste: 'mixed', created: ago(8.7), earlier: 2 }),
 ]
 
 const ticket = (r: Row): Ticket => {
