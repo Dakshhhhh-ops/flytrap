@@ -102,7 +102,7 @@ def make_synthetic(dest: Path, n: int = 3) -> None:
         (d / "still.jpg").write_bytes(still_of(d / "clip.mp4"))
         (d / "after.jpg").write_bytes(still_of(d / "clip.mp4", last=False))  # the empty street, for the live demo
         meta = {"camera_id": cams[i % len(cams)], "onset_ts": "2026-01-01T00:00:00Z", "onset_sec": 10.0,
-                "dump_type": ["static", "dynamic"][i % 2], "confidence": round(0.9 - 0.1 * i, 2),
+                "dump_type": ["static", "dynamic"][i % 2], "confidence": round(0.9 - 0.1 * (i % 5), 2),
                 "bbox": [220 + 70 * (i % 3), 165, 60, 45], "size_estimate": ["small", "medium", "large"][i % 3],
                 "source": "file", "model": "synthetic"}
         (d / "meta.json").write_text(json.dumps(meta))
@@ -112,18 +112,19 @@ def main(argv=None) -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--if-empty", action="store_true", help="do nothing if the database already has events")
     p.add_argument("--export", type=Path, help="write synthetic events to this folder instead of seeding")
+    p.add_argument("--synthetic", type=int, default=0, help="seed this many synthetic events, e.g. 20 for the review timing test")
     args = p.parse_args(argv)
     if args.export:
         return make_synthetic(args.export)
     if args.if_empty and query("SELECT COUNT(*) AS n FROM events")[0]["n"]:
         return print("database already has events; not seeding")
 
-    dirs = sorted(d for d in EVENTS.glob("*") if (d / "meta.json").is_file())
+    dirs = [] if args.synthetic else sorted(d for d in EVENTS.glob("*") if (d / "meta.json").is_file())
     tmp = None
     if not dirs:
         tmp = Path(tempfile.mkdtemp())
-        make_synthetic(tmp)
-        dirs = sorted(tmp.iterdir())
+        make_synthetic(tmp, args.synthetic or 3)
+        dirs = sorted(tmp.iterdir(), key=lambda d: int(d.name.removeprefix('synthetic')))
     client = TestClient(app)
     for i, d in enumerate(dirs):
         meta = json.loads((d / "meta.json").read_text())

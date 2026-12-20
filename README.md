@@ -68,7 +68,8 @@ FlyTrap does not replace reporting: cameras only see their own corners. It works
 
 - **Who:** the sanitation team that already handles dumping reports. One person reviews clips, and crews work from the ticket list on a phone.
 - **Where:** a few known dumping corners that already have a camera. In Oakland, 50 well-placed cameras would have had only 6% to 8% of the next year's reports in view, so this adds to public reporting and does not replace it.
-- **What it needs:** one computer with a small GPU per camera (we used a laptop with an RTX 4050) and one small server for the console. There are no paid APIs and no cloud service. We have not priced it for a city.
+- **What it needs:** one computer with a small GPU per camera (we used a laptop with an RTX 4050) and one small server for the console. There are no paid APIs and no cloud service. The laptop we tested costs about ₹87,000 (December 2026), so about ₹29,000 per camera when one busy camera shares it with two quiet ones, because windows where nothing moves never reach the GPU. Prices, sources and what we have not timed are in [docs/cost.md](docs/cost.md).
+- **In India:** every one of the 100 Smart Cities Mission cities has a working Integrated Command and Control Centre (ICCC), the 100 cities have installed more than 83,000 CCTV cameras, and 48 of them already use their ICCC to track door-to-door waste collection ([PIB, Ministry of Housing and Urban Affairs, December 2024](https://static.pib.gov.in/WriteReadData/specificdocs/documents/2024/dec/doc20241210468201.pdf)). That is where FlyTrap fits: the cameras and the staff watching them are already in one room, so ICCC staff would review the alarms and send the tickets to the city's sanitation crews.
 - **What to expect:** about 25 false alarms per hour of busy footage. Where that is too many, `--min-confidence 0.8` cuts it to about 4 an hour and finds 55% of dumps.
 
 **Trust and safety**

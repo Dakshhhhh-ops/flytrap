@@ -474,13 +474,16 @@ def process_rtsp(args, predictor, detect):
             time.sleep(0.1)
             continue
         if still:  # nothing moved in the whole window, so nothing was dumped: leave the GPU to other cameras
+            print(f"{args.camera}: window skipped, nothing moved")
             heartbeat(args)
             continue
         if waited and waited / fps > RTSP_BUFFER_SEC - POST_SEC:
             print(f"WARNING: {args.camera}: too slow for this stream, {waited / fps:.0f} s since the last window")
         try:
+            t0 = time.monotonic()
             with _gpu:
                 found = detect_window(cam, predictor, scored, stretch)
+            print(f"{args.camera}: window checked in {time.monotonic() - t0:.1f} s")
         except Exception:
             traceback.print_exc()
             print(f"{args.camera}: the detector failed on this window; going on with the next")
