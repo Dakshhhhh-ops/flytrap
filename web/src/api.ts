@@ -130,13 +130,13 @@ export function duration(from: string, to: string): string {
   return h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} days`
 }
 
-// Share of cleaned addresses reported again within 90 days, by days with a report in the 90 days before (6 = 6 or more).
-// New York and San Francisco public reports, from docs/refill-risk.json: not FlyTrap's own results.
-export const REFILL = { new_york: [14, 38, 58, 65, 75, 88], san_francisco: [25, 48, 65, 76, 86, 95] }
+// Share of spots reported again 8 to 90 days later, by days with a report in the 90 days before (index 5 = 6 or more):
+// median, lowest and highest of 12 cities in 11 countries, from docs/world-dumping.json. Public reports, not FlyTrap's results.
+export const REFILL = { median: [31, 50, 64, 72, 80, 93], low: [13, 31, 47, 47, 73, 83], high: [61, 77, 86, 91, 94, 99] }
 
 export function refillOdds(earlierDumps: number): string {
   const i = Math.min(earlierDumps, 5)
-  return `Public reports: spots like this came back within 90 days ${REFILL.new_york[i]}% of the time in New York, ${REFILL.san_francisco[i]}% in San Francisco`
+  return `Public reports from 12 cities in 11 countries: spots like this were reported again within 90 days ${REFILL.median[i]}% of the time (${REFILL.low[i]}% to ${REFILL.high[i]}% by city)`
 }
 
 /** Shrinks a phone photo and re-encodes it as JPEG, which also drops its GPS position and other metadata. */

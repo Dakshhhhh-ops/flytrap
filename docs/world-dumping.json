@@ -1,0 +1,451 @@
+{
+ "rule": "50 m square, again = day 8 to 90",
+ "sources": [
+  {
+   "country": "AR",
+   "city": "Buenos Aires",
+   "reports": 161827,
+   "dropped": 332,
+   "from": "2025-01-08",
+   "to": "2026-12-11",
+   "spot_days": 126007,
+   "again": 0.552,
+   "again_first_report": 0.414,
+   "spot_days_3plus": 43767,
+   "again_3plus": 0.72,
+   "again_by_report_days": {
+    "1": 0.414,
+    "2": 0.548,
+    "3": 0.639,
+    "4": 0.702,
+    "5": 0.747,
+    "6": 0.832
+   }
+  },
+  {
+   "country": "BE",
+   "city": "Brussels",
+   "reports": 100227,
+   "dropped": 0,
+   "from": "2024-12-25",
+   "to": "2026-12-15",
+   "spot_days": 74495,
+   "again": 0.62,
+   "again_first_report": 0.357,
+   "spot_days_3plus": 34199,
+   "again_3plus": 0.842,
+   "again_by_report_days": {
+    "1": 0.357,
+    "2": 0.566,
+    "3": 0.696,
+    "4": 0.794,
+    "5": 0.855,
+    "6": 0.946
+   }
+  },
+  {
+   "country": "CA",
+   "city": "Montreal",
+   "reports": 52888,
+   "dropped": 0,
+   "from": "2024-12-31",
+   "to": "2026-12-14",
+   "spot_days": 41053,
+   "again": 0.597,
+   "again_first_report": 0.37,
+   "spot_days_3plus": 16860,
+   "again_3plus": 0.814,
+   "again_by_report_days": {
+    "1": 0.37,
+    "2": 0.578,
+    "3": 0.708,
+    "4": 0.781,
+    "5": 0.838,
+    "6": 0.925
+   }
+  },
+  {
+   "country": "CH",
+   "city": "Basel",
+   "reports": 8193,
+   "dropped": 0,
+   "from": "2024-12-30",
+   "to": "2026-12-16",
+   "spot_days": 4700,
+   "again": 0.506,
+   "again_first_report": 0.312,
+   "spot_days_3plus": 1505,
+   "again_3plus": 0.769,
+   "again_by_report_days": {
+    "1": 0.312,
+    "2": 0.527,
+    "3": 0.654,
+    "4": 0.736,
+    "5": 0.824,
+    "6": 0.933
+   }
+  },
+  {
+   "country": "DE",
+   "city": "Cologne",
+   "reports": 20510,
+   "dropped": 0,
+   "from": "2024-12-30",
+   "to": "2026-12-16",
+   "spot_days": 14896,
+   "again": 0.275,
+   "again_first_report": 0.17,
+   "spot_days_3plus": 2077,
+   "again_3plus": 0.649,
+   "again_by_report_days": {
+    "1": 0.17,
+    "2": 0.389,
+    "3": 0.545,
+    "4": 0.631,
+    "5": 0.727,
+    "6": 0.896
+   }
+  },
+  {
+   "country": "ES",
+   "city": "Madrid",
+   "reports": 56615,
+   "dropped": 5,
+   "from": "2025-01-10",
+   "to": "2026-12-13",
+   "spot_days": 41867,
+   "again": 0.448,
+   "again_first_report": 0.259,
+   "spot_days_3plus": 12271,
+   "again_3plus": 0.788,
+   "again_by_report_days": {
+    "1": 0.259,
+    "2": 0.448,
+    "3": 0.595,
+    "4": 0.72,
+    "5": 0.789,
+    "6": 0.936
+   }
+  },
+  {
+   "country": "FR",
+   "city": "Paris",
+   "reports": 347608,
+   "dropped": 0,
+   "from": "2025-09-22",
+   "to": "2026-09-16",
+   "spot_days": 144764,
+   "again": 0.91,
+   "again_first_report": 0.605,
+   "spot_days_3plus": 119455,
+   "again_3plus": 0.956,
+   "again_by_report_days": {
+    "1": 0.605,
+    "2": 0.769,
+    "3": 0.858,
+    "4": 0.91,
+    "5": 0.94,
+    "6": 0.985
+   }
+  },
+  {
+   "country": "GB",
+   "city": "York",
+   "reports": 7701,
+   "dropped": 2,
+   "from": "2024-12-26",
+   "to": "2026-12-02",
+   "spot_days": 5549,
+   "again": 0.397,
+   "again_first_report": 0.241,
+   "spot_days_3plus": 1308,
+   "again_3plus": 0.708,
+   "again_by_report_days": {
+    "1": 0.241,
+    "2": 0.469,
+    "3": 0.623,
+    "4": 0.7,
+    "5": 0.77,
+    "6": 0.876
+   }
+  },
+  {
+   "country": "NL",
+   "city": "Eindhoven",
+   "reports": 76107,
+   "dropped": 0,
+   "from": "2024-08-26",
+   "to": "2026-12-07",
+   "spot_days": 50156,
+   "again": 0.628,
+   "again_first_report": 0.311,
+   "spot_days_3plus": 26647,
+   "again_3plus": 0.851,
+   "again_by_report_days": {
+    "1": 0.311,
+    "2": 0.501,
+    "3": 0.653,
+    "4": 0.744,
+    "5": 0.82,
+    "6": 0.949
+   }
+  },
+  {
+   "country": "NZ",
+   "city": "Lower Hutt",
+   "reports": 286,
+   "dropped": 0,
+   "from": "2022-01-31",
+   "to": "2024-07-30",
+   "spot_days": 198,
+   "again": 0.263,
+   "again_first_report": 0.207,
+   "spot_days_3plus": 17,
+   "again_3plus": null,
+   "again_by_report_days": {
+    "1": 0.207
+   }
+  },
+  {
+   "country": "US",
+   "city": "New York",
+   "reports": 76936,
+   "dropped": 1113,
+   "from": "2024-12-05",
+   "to": "2026-11-25",
+   "spot_days": 55519,
+   "again": 0.312,
+   "again_first_report": 0.202,
+   "spot_days_3plus": 9489,
+   "again_3plus": 0.667,
+   "again_by_report_days": {
+    "1": 0.202,
+    "2": 0.374,
+    "3": 0.539,
+    "4": 0.635,
+    "5": 0.74,
+    "6": 0.859
+   }
+  },
+  {
+   "country": "US",
+   "city": "San Francisco",
+   "reports": 224645,
+   "dropped": 6661,
+   "from": "2024-12-04",
+   "to": "2026-11-27",
+   "spot_days": 149010,
+   "again": 0.774,
+   "again_first_report": 0.44,
+   "spot_days_3plus": 95151,
+   "again_3plus": 0.912,
+   "again_by_report_days": {
+    "1": 0.44,
+    "2": 0.651,
+    "3": 0.772,
+    "4": 0.855,
+    "5": 0.904,
+    "6": 0.977
+   }
+  },
+  {
+   "country": "UY",
+   "city": "Montevideo",
+   "reports": 14128,
+   "dropped": 0,
+   "from": "2024-12-26",
+   "to": "2026-11-26",
+   "spot_days": 9873,
+   "again": 0.246,
+   "again_first_report": 0.19,
+   "spot_days_3plus": 853,
+   "again_3plus": 0.483,
+   "again_by_report_days": {
+    "1": 0.19,
+    "2": 0.344,
+    "3": 0.474,
+    "4": 0.466
+   }
+  },
+  {
+   "country": "ZA",
+   "city": "Cape Town",
+   "reports": 41739,
+   "dropped": 0,
+   "from": "2023-01-05",
+   "to": "2026-12-14",
+   "spot_days": 37234,
+   "again": 0.212,
+   "again_first_report": 0.131,
+   "spot_days_3plus": 3897,
+   "again_3plus": 0.681,
+   "again_by_report_days": {
+    "1": 0.131,
+    "2": 0.31,
+    "3": 0.492,
+    "4": 0.634,
+    "5": 0.74,
+    "6": 0.899
+   }
+  }
+ ],
+ "unseen_country": [
+  {
+   "country": "AR",
+   "city": "Buenos Aires",
+   "n": 126007,
+   "count": 0.656,
+   "logistic": 0.653,
+   "boosting": 0.655
+  },
+  {
+   "country": "BE",
+   "city": "Brussels",
+   "n": 74495,
+   "count": 0.773,
+   "logistic": 0.773,
+   "boosting": 0.773
+  },
+  {
+   "country": "CA",
+   "city": "Montreal",
+   "n": 41053,
+   "count": 0.738,
+   "logistic": 0.738,
+   "boosting": 0.738
+  },
+  {
+   "country": "CH",
+   "city": "Basel",
+   "n": 4700,
+   "count": 0.725,
+   "logistic": 0.727,
+   "boosting": 0.726
+  },
+  {
+   "country": "DE",
+   "city": "Cologne",
+   "n": 14896,
+   "count": 0.699,
+   "logistic": 0.7,
+   "boosting": 0.7
+  },
+  {
+   "country": "ES",
+   "city": "Madrid",
+   "n": 41867,
+   "count": 0.753,
+   "logistic": 0.752,
+   "boosting": 0.753
+  },
+  {
+   "country": "FR",
+   "city": "Paris",
+   "n": 144764,
+   "count": 0.839,
+   "logistic": 0.838,
+   "boosting": 0.839
+  },
+  {
+   "country": "GB",
+   "city": "York",
+   "n": 5549,
+   "count": 0.713,
+   "logistic": 0.715,
+   "boosting": 0.715
+  },
+  {
+   "country": "NL",
+   "city": "Eindhoven",
+   "n": 50156,
+   "count": 0.816,
+   "logistic": 0.819,
+   "boosting": 0.819
+  },
+  {
+   "country": "US",
+   "city": "New York",
+   "n": 55519,
+   "count": 0.693,
+   "logistic": 0.693,
+   "boosting": 0.694
+  },
+  {
+   "country": "US",
+   "city": "San Francisco",
+   "n": 149010,
+   "count": 0.823,
+   "logistic": 0.824,
+   "boosting": 0.824
+  },
+  {
+   "country": "UY",
+   "city": "Montevideo",
+   "n": 9873,
+   "count": 0.615,
+   "logistic": 0.616,
+   "boosting": 0.617
+  },
+  {
+   "country": "ZA",
+   "city": "Cape Town",
+   "n": 37234,
+   "count": 0.704,
+   "logistic": 0.704,
+   "boosting": 0.703
+  }
+ ],
+ "median_by_report_days": {
+  "1": 0.311,
+  "2": 0.501,
+  "3": 0.639,
+  "4": 0.72,
+  "5": 0.804,
+  "6": 0.929
+ },
+ "range_by_report_days": {
+  "1": [
+   0.131,
+   0.605
+  ],
+  "2": [
+   0.31,
+   0.769
+  ],
+  "3": [
+   0.474,
+   0.858
+  ],
+  "4": [
+   0.466,
+   0.91
+  ],
+  "5": [
+   0.727,
+   0.94
+  ],
+  "6": [
+   0.832,
+   0.985
+  ]
+ },
+ "combined": {
+  "rows": 1390040,
+  "countries": [
+   "AR",
+   "BE",
+   "CA",
+   "CH",
+   "DE",
+   "ES",
+   "FR",
+   "GB",
+   "IN",
+   "NL",
+   "NZ",
+   "US",
+   "UY",
+   "ZA"
+  ]
+ }
+}

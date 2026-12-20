@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { ago, api, byPriority, duration, priorityLevel, REFILL, refillOdds, type Ticket } from './api'
-import risk from '../../docs/refill-risk.json'
+import world from '../../docs/world-dumping.json'
 
 const session = new Map<string, string>()
 beforeEach(() => {
@@ -48,12 +48,12 @@ test('duration switches from minutes to hours to days', () => {
 })
 
 test('refill odds match the published data and stop at 6 or more', () => {
-  for (const city of ['new_york', 'san_francisco'] as const) {
-    const rows = Object.values(risk.by_days_with_a_report[city])
-    rows.forEach((r, i) => expect(Math.abs(REFILL[city][i] - r.reported_again * 100)).toBeLessThanOrEqual(0.51))
-    expect(REFILL[city]).toHaveLength(rows.length)
-  }
-  expect(refillOdds(2)).toContain('58%')
+  const pct = (x: number) => Math.round(x * 100)
+  const range = Object.values(world.range_by_report_days)
+  expect(REFILL.median).toEqual(Object.values(world.median_by_report_days).map(pct))
+  expect(REFILL.low).toEqual(range.map((r) => pct(r[0])))
+  expect(REFILL.high).toEqual(range.map((r) => pct(r[1])))
+  expect(refillOdds(2)).toContain('64% of the time (47% to 86%')
   expect(refillOdds(40)).toBe(refillOdds(5))
 })
 

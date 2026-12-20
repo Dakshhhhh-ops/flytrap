@@ -30,7 +30,7 @@ Success is not the number of alarms. The console measures:
 
 A city would compare these with its own numbers for the same corners before FlyTrap. We have not run that comparison. Why speed matters, checked on 71,071 public dumping reports: one in five names a mattress, and one left for two weeks had a 61% chance of a rainy day, against 21% if collected within a day ([method and limits](docs/oakland-311.md)).
 
-**It is not only Oakland.** In a year of public reports, 22% of cleaned addresses in New York and 42% in San Francisco were reported again within 90 days. New York closed 31% of its 38,686 dumping complaints because nothing was found at the location ([method, limits, and one result that went against us](docs/cities-311.md)).
+**It is not only Oakland.** We merged 1,390,040 public dumping reports from 15 cities in 14 countries, from Buenos Aires to Bengaluru, Cape Town and Paris. In every one of the 12 cities with enough data, a spot that had been reported before was more likely to be reported again within 90 days: a median of 31% after a first report, 93% after six or more report days ([table, method and limits](docs/world-dumping.md)). New York also closed 31% of its dumping complaints because nothing was found at the location ([details](docs/cities-311.md)).
 
 ## How it works
 
@@ -39,7 +39,7 @@ A city would compare these with its own numbers for the same corners before FlyT
 3. **Decide.** A reviewer watches the clip and approves or rejects it, corrects the size and picks the waste type. Rejected clips are kept as examples for retraining.
 4. **Collect.** Approving makes a ticket with a photo, a map pin and a destination: recycle, reuse or landfill. Older and bigger piles come first, and mattresses and cardboard count double, because they are worth collecting dry.
 5. **Prove.** A ticket closes only with an after photo, the weight and the recycled share.
-6. **Stay clean.** A spot dumped on again within 90 days is marked as a repeat, and each cleanup shows how long it has lasted. Next to it stands how often spots with the same history filled up again in two US cities. We trained models to predict this and they only tied with counting past reports, so the console uses the count ([test](docs/refill-risk.md)).
+6. **Stay clean.** A spot dumped on again within 90 days is marked as a repeat, and each cleanup shows how long it has lasted. Next to it stands how often spots with the same history were reported again in those 12 cities. Models trained on the other countries only tied with counting past reports in every country we tested, so the console uses the count.
 
 Waste that no camera saw can be reported from a photo and goes through the same steps.
 
@@ -69,7 +69,7 @@ worker/  video -> alarm -> blurred clip and still -> POST /api/events
 api/     FastAPI + SQLite: events, review, tickets, hotspots, audit log; serves the web build and clips
 web/     React + Vite + TypeScript + MapLibre review console
 demo/    drawn demo events for the live page and `api.seed`, and example photos for the live page ([credits](demo/PHOTOS.md))
-docs/    contract, architecture, privacy, data statement, model card, 311 data from three cities
+docs/    contract, architecture, privacy, data statement, model card, dumping reports from 14 countries
 ```
 
 ## Quickstart
